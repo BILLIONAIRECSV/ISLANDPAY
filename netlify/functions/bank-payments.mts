@@ -7,7 +7,7 @@ import { assertSameOrigin, error, isUuid, json, readJson } from "../../lib/http.
 import { parseDecimalToMinor, splitDeposit } from "../../lib/money.js";
 import { audit } from "../../lib/audit.js";
 import {
-  BANK_PROVIDER_PREFIX, bankCurrency, bankMaxMinor, bankMinMinor, bankProvider, bankReady, bankTransferInfo, banks, findBank, newPaymentReference,
+  BANK_PROVIDER_PREFIX, bankCurrency, bankFromProvider, bankMaxMinor, bankMinMinor, bankProvider, bankReady, bankTransferInfo, banks, findBank, isBankProvider, newPaymentReference,
 } from "../../lib/banks.js";
 
 const MAX_OPEN_PER_DAY = 5;
@@ -20,7 +20,32 @@ const config_ = () => ({
   banks: banks().map((b) => ({ code: b.code, name: b.name, fullName: b.fullName, available: bankReady(b), appPaymentLink: b.appPaymentLink, autoVerification: b.autoVerification })),
 });
 
+const MARKED_PAID = "customer_marked_paid";
+
 export default async (req: Request, context: Context) => {
+  // --- customer confirms they made the transfer: credits show as "pending approval", admins are emailed ---
+  const depositId = context.params?.id;
+  if (depositId) {
+    if (req.method !== "POST") return error(405, "Method not allowed");
+    const user = await requireUser();
+    if (user instanceof Response) return user;
+    const bad = assertSameOrigin(req);
+    if (bad) return bad;
+    if (!isUuid(depositId)) return error(404, "Not found");
+    const [dep] = await db.select().from(deposits).where(eq(deposits.id, depositId));
+    if (!dep || dep.userId !== user.id || !isBankProvider(dep.provider)) return error(404, "Not found");
+    if (dep.status !== "pending") return error(409, "This bank transfer is no longer waiting for payment.");
+    if (dep.providerStatus === MARKED_PAID) return json({ deposit: { id: dep.id, status: dep.status, providerStatus: dep.providerStatus }, alreadyMarked: true });
+    // Conditional update so a double tap never sends a second admin email.
+    const [updated] = await db.update(deposits).set({ providerStatus: MARKED_PAID, updatedAt: new Date() })
+      .where(and(eq(deposits.id, dep.id), eq(deposits.status, "pending"), sql`${deposits.providerStatus} is distinct from ${MARKED_PAID}`)).returning();
+    if (!updated) return json({ deposit: { id: dep.id, status: dep.status, providerStatus: MARKED_PAID }, alreadyMarked: true });
+    await audit(null, { actorId: user.id, actorEmail: user.email, action: "bank_transfer_marked_paid", entityType: "deposit", entityId: dep.id, details: { reference: dep.providerOrderId, gross: dep.grossMinor, credit: dep.customerCreditMinor } });
+    const bank = bankFromProvider(dep.provider);
+    context.waitUntil(sendEmail(adminEmails(), templates.adminBankMarkedPaid({ ...updated, bankName: bank?.name || "Bank" }), "admin_bank_marked_paid", dep.id));
+    return json({ deposit: { id: updated.id, status: updated.status, providerStatus: updated.providerStatus } });
+  }
+
   // --- public: bank list + quote (fee recalculated again on create) ---
   if (req.method === "GET") {
     const base = config_();
@@ -96,4 +121,4 @@ export default async (req: Request, context: Context) => {
   return error(405, "Method not allowed");
 };
 
-export const config: Config = { path: "/api/bank-payments" };
+export const config: Config = { path: ["/api/bank-payments", "/api/bank-payments/:id/paid"] };

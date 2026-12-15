@@ -90,6 +90,10 @@ export const templates = {
     subject: `[Island Pay] Bank transfer to confirm: ${formatMoney(d.grossMinor, d.currency)} · ${d.providerOrderId}`,
     html: layout("New bank transfer to confirm", `Customer ${esc(d.email)} started a ${esc(d.bankName)} transfer. Customers were told it will be confirmed within 0-5 minutes. Check the Aruba Bank receiving account for this reference and amount, then confirm it in Admin → Deposits.`, depositRows(d), { label: "Open admin deposits", href: `${site()}/#admin` }, "Only confirm after the money is visible in the receiving account. Confirming credits the customer's IP Coins immediately."),
   }),
+  adminBankMarkedPaid: (d: DepositInfo & { bankName: string }) => ({
+    subject: `[Island Pay] Customer says they paid: ${formatMoney(d.grossMinor, d.currency)} · ${d.providerOrderId}`,
+    html: layout("Customer marked a bank transfer as paid", `Customer ${esc(d.email)} pressed “I've made the payment” for a ${esc(d.bankName)} transfer with reference <b>${esc(d.providerOrderId)}</b>. Their ${esc(formatMoney(d.customerCreditMinor, d.currency))} in IP Coins now show as <b>pending approval</b> in their account. Check the Aruba Bank receiving account for this reference and amount, then approve it in Admin → Deposits with “Confirm received” to release the IP Coins, or choose “Not received”.`, [["Customer", d.email], ...depositRows(d)], { label: "Verify & approve in admin", href: `${site()}/#admin` }, "Only approve after the money is visible in the receiving account. Approving credits the customer's IP Coins immediately."),
+  }),
   adminSuspicious: (p: { reason: string; details: Row[] }) => ({
     subject: "[Island Pay] Suspicious transaction alert",
     html: layout("Suspicious transaction alert", esc(p.reason), p.details, { label: "Review now", href: `${site()}/#admin` }, "No funds were credited automatically for mismatched or unverified events."),

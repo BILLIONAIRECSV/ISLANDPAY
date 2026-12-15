@@ -1,6 +1,6 @@
 import type { Config } from "@netlify/functions";
-import { eq } from "drizzle-orm";
-import { db, profiles, customerBalances } from "../../db/index.js";
+import { and, eq, like, sql } from "drizzle-orm";
+import { db, profiles, customerBalances, deposits } from "../../db/index.js";
 import { requireUser } from "../../lib/auth.js";
 import { assertSameOrigin, error, json, readJson } from "../../lib/http.js";
 import { depositCurrency } from "../../lib/money.js";
@@ -30,12 +30,18 @@ export default async (req: Request) => {
 
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, user.id));
   const balances = await db.select().from(customerBalances).where(eq(customerBalances.userId, user.id));
+  // Bank transfers the customer marked as paid: IP Coins waiting for admin approval.
+  const pending = await db.select({
+    currency: deposits.currency, count: sql<number>`count(*)::int`, amountMinor: sql<number>`coalesce(sum(${deposits.customerCreditMinor}),0)::bigint`,
+  }).from(deposits).where(and(eq(deposits.userId, user.id), like(deposits.provider, "bank:%"), eq(deposits.status, "pending"), eq(deposits.providerStatus, "customer_marked_paid")))
+    .groupBy(deposits.currency);
   const currency = depositCurrency();
   const main = balances.find((b) => b.currency === currency)?.availableMinor ?? 0;
   return json({
     user: { id: user.id, email: user.email, isAdmin: user.isAdmin },
     profile: { fullName: profile?.fullName ?? null, phone: profile?.phone ?? null, country: profile?.country ?? null, createdAt: profile?.createdAt },
     balance: { currency, availableMinor: main },
+    pendingApproval: pending.map((p) => ({ currency: p.currency, count: Number(p.count), amountMinor: Number(p.amountMinor) })),
     balances: balances.map((b) => ({ currency: b.currency, availableMinor: b.availableMinor })),
   });
 };
