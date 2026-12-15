@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db, deposits, customerBalances, companyBalances, ledgerEntries } from "../db/index.js";
 import { audit } from "./audit.js";
-import { type BanxaOrder, classifyStatus, PROVIDER } from "./banxa.js";
+import { type ProviderOrder, classifyStatus, PROVIDER } from "./nowpayments.js";
 import { alertThresholdMinor, formatMoney } from "./money.js";
 import { adminEmails, sendEmail, templates } from "./email.js";
 
@@ -15,18 +15,18 @@ async function ensureCompanyRow(tx: any, currency: string) {
 }
 
 /**
- * Applies the authoritative Banxa order state to the matching deposit. Safe to call repeatedly
+ * Applies the authoritative NOWPayments payment state to the matching deposit. Safe to call repeatedly
  * (webhook retries, customer refreshes): a deposit is credited at most once because the row is
  * locked and its status checked inside the transaction.
  */
-export async function applyProviderOrder(order: BanxaOrder, source: string): Promise<Outcome> {
+export async function applyProviderOrder(order: ProviderOrder, source: string): Promise<Outcome> {
   const emails: Outcome["emails"] = [];
   const outcome = await db.transaction(async (tx) => {
     const [dep] = await tx.select().from(deposits)
       .where(and(eq(deposits.provider, PROVIDER), eq(deposits.providerOrderId, order.id))).for("update");
     if (!dep) {
-      await audit(tx, { action: "provider_order_unmatched", entityType: "banxa_order", entityId: order.id, details: { source, status: order.status } });
-      emails.push(() => sendEmail(adminEmails(), templates.adminSuspicious({ reason: "A Banxa order event did not match any Island Pay deposit.", details: [["Banxa order", order.id], ["Status", order.status]] }), "admin_suspicious", order.id));
+      await audit(tx, { action: "provider_order_unmatched", entityType: "nowpayments_invoice", entityId: order.id, details: { source, status: order.status } });
+      emails.push(() => sendEmail(adminEmails(), templates.adminSuspicious({ reason: "A NOWPayments payment event did not match any Island Pay deposit.", details: [["NOWPayments invoice", order.id], ["Status", order.status]] }), "admin_suspicious", order.id));
       return { result: "unmatched" };
     }
 
@@ -44,7 +44,7 @@ export async function applyProviderOrder(order: BanxaOrder, source: string): Pro
       if (mismatch.length) {
         await tx.update(deposits).set({ status: "review", failureReason: `Provider mismatch: ${mismatch.join(", ")}` }).where(eq(deposits.id, dep.id));
         await audit(tx, { action: "deposit_mismatch_hold", entityType: "deposit", entityId: dep.id, details: { mismatch, order } });
-        emails.push(() => sendEmail(adminEmails(), templates.adminSuspicious({ reason: "Provider order did not match the expected deposit. No credits were issued.", details: [["Deposit", dep.id], ["Banxa order", order.id], ["Mismatch", mismatch.join("; ")]] }), "admin_suspicious", dep.id));
+        emails.push(() => sendEmail(adminEmails(), templates.adminSuspicious({ reason: "Provider order did not match the expected deposit. No credits were issued.", details: [["Deposit", dep.id], ["NOWPayments invoice", order.id], ["Mismatch", mismatch.join("; ")]] }), "admin_suspicious", dep.id));
         return { result: "mismatch_hold" };
       }
       if (!["created", "pending", "expired", "failed"].includes(dep.status)) {
@@ -69,7 +69,7 @@ export async function applyProviderOrder(order: BanxaOrder, source: string): Pro
         { depositId: dep.id, userId: dep.userId, currency: dep.currency, account: "customer_credit", direction: "credit", kind: "deposit", amountMinor: dep.customerCreditMinor, memo: "91.12% customer credit allocation" },
         { depositId: dep.id, userId: null, currency: dep.currency, account: "company_revenue", direction: "credit", kind: "deposit", amountMinor: dep.companyFeeMinor, memo: "8.88% Island Pay platform fee" },
       ]);
-      await audit(tx, { action: "deposit_credited", entityType: "deposit", entityId: dep.id, details: { source, banxaOrder: order.id, gross: dep.grossMinor, fee: dep.companyFeeMinor, credit: dep.customerCreditMinor } });
+      await audit(tx, { action: "deposit_credited", entityType: "deposit", entityId: dep.id, details: { source, nowpaymentsInvoice: order.id, nowpaymentsPayment: order.paymentId, gross: dep.grossMinor, fee: dep.companyFeeMinor, credit: dep.customerCreditMinor } });
       emails.push(() => sendEmail(dep.email, templates.depositSucceeded(updated), "deposit_succeeded", dep.id));
       emails.push(() => sendEmail(adminEmails(), templates.adminDeposit(updated), "admin_deposit", dep.id));
       if (dep.grossMinor >= alertThresholdMinor()) {
@@ -80,7 +80,7 @@ export async function applyProviderOrder(order: BanxaOrder, source: string): Pro
 
     if (kind === "refund") {
       if (dep.status === "succeeded") {
-        const r = await reverseDepositTx(tx, dep, "refunded", `Banxa order refunded (${source})`, null);
+        const r = await reverseDepositTx(tx, dep, "refunded", `NOWPayments payment refunded (${source})`, null);
         emails.push(...r.emails);
         return { result: "refunded", deposit: r.deposit };
       }
@@ -93,12 +93,12 @@ export async function applyProviderOrder(order: BanxaOrder, source: string): Pro
       if (dep.status === "succeeded") {
         // A credited order should never move to failure; hold for manual reconciliation.
         await audit(tx, { action: "credited_deposit_failure_event", entityType: "deposit", entityId: dep.id, details: { order } });
-        emails.push(() => sendEmail(adminEmails(), templates.adminSuspicious({ reason: `A credited deposit received a "${order.status}" status from Banxa. Review and reverse manually if required.`, details: [["Deposit", dep.id], ["Banxa order", order.id]] }), "admin_suspicious", dep.id));
+        emails.push(() => sendEmail(adminEmails(), templates.adminSuspicious({ reason: `A credited deposit received a "${order.status}" status from NOWPayments. Review and reverse manually if required.`, details: [["Deposit", dep.id], ["NOWPayments invoice", order.id]] }), "admin_suspicious", dep.id));
         return { result: "needs_review" };
       }
       if (["failed", "expired"].includes(dep.status) && dep.providerStatus === order.status) return { result: "duplicate" };
       const status = kind === "expired" ? "expired" : "failed";
-      const [updated] = await tx.update(deposits).set({ status, failureReason: `Banxa status: ${order.status}`, updatedAt: new Date() }).where(eq(deposits.id, dep.id)).returning();
+      const [updated] = await tx.update(deposits).set({ status, failureReason: `NOWPayments status: ${order.status}`, updatedAt: new Date() }).where(eq(deposits.id, dep.id)).returning();
       await audit(tx, { action: `deposit_${status}`, entityType: "deposit", entityId: dep.id, details: { source, order: order.id, status: order.status } });
       if (kind === "failure") {
         emails.push(() => sendEmail(dep.email, templates.depositFailed(updated), "deposit_failed", dep.id));
