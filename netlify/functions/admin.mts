@@ -8,8 +8,8 @@ import { assertSameOrigin, error, isUuid, json, readJson } from "../../lib/http.
 import { audit } from "../../lib/audit.js";
 import { depositCurrency } from "../../lib/money.js";
 import { adminEmails, sendEmail, templates } from "../../lib/email.js";
-import { applyProviderOrder, reverseDepositTx, runEmails } from "../../lib/ledger.js";
-import { banxaCheckoutReady, banxaConfig, banxaWebhookReady, getOrder } from "../../lib/banxa.js";
+import { refreshDeposit, reverseDepositTx, runEmails } from "../../lib/ledger.js";
+import { checkoutReady, nowpaymentsConfig, WEBHOOK_PATH, webhookReady } from "../../lib/nowpayments.js";
 
 const destLabel = (d: typeof payoutDestinations.$inferSelect) =>
   d.type === "crypto" ? `${d.label} · ${d.asset} on ${d.network} · ${d.address}` : `${d.label} · ${d.bankName} · ${d.beneficiaryName} · ****${String(d.accountNumber || "").slice(-4)}`;
@@ -81,8 +81,8 @@ async function summary() {
       customersWithMismatch: Number(mismatchedCustomers?.n ?? 0),
     },
     integrations: {
-      banxaCheckout: banxaCheckoutReady(), banxaWebhook: banxaWebhookReady(), banxaEnvironment: banxaConfig().env,
-      webhookPath: banxaConfig().webhookPath,
+      paymentCheckout: checkoutReady(), paymentWebhook: webhookReady(), paymentEnvironment: nowpaymentsConfig().env,
+      webhookPath: WEBHOOK_PATH,
       email: Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM), adminEmailConfigured: adminEmails().length > 0,
     },
   };
@@ -182,7 +182,7 @@ export default async (req: Request, context: Context) => {
       if (action === "refresh" && req.method === "POST") {
         const [dep] = await db.select().from(deposits).where(eq(deposits.id, id!));
         if (!dep?.providerOrderId) return error(409, "No provider order for this deposit.");
-        const out = await applyProviderOrder(await getOrder(dep.providerOrderId), `admin_refresh:${admin.email}`);
+        const out = await refreshDeposit(dep, `admin_refresh:${admin.email}`);
         context.waitUntil(runEmails(out.emails));
         return json({ result: out.result });
       }
