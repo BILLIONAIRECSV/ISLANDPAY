@@ -26,7 +26,14 @@ export type BankAccount = {
   appPaymentLink: null;
   // Automatic verification through an official API. false = the bank publishes none.
   autoVerification: false;
+  // Where the customer can open/install the bank's mobile app (store search for the bank's app).
+  appStore: { apple: string; play: string };
 };
+
+const store = (term: string) => ({
+  apple: `https://apps.apple.com/aw/search?term=${encodeURIComponent(term)}`,
+  play: `https://play.google.com/store/search?q=${encodeURIComponent(term)}&c=apps`,
+});
 
 const env = (k: string) => (process.env[k] || "").trim() || null;
 
@@ -42,9 +49,9 @@ const receiving = () => ({
 export function banks(): BankAccount[] {
   const r = receiving();
   return [
-    { code: "aruba_bank", name: "Aruba Bank", fullName: ARUBA_BANK, ...r, sameBank: true, appPaymentLink: null, autoVerification: false },
-    { code: "cmb", name: "CMB", fullName: "Caribbean Mercantile Bank N.V.", ...r, sameBank: false, appPaymentLink: null, autoVerification: false },
-    { code: "rbc", name: "RBC Royal Bank", fullName: "RBC Royal Bank (Aruba) N.V.", ...r, sameBank: false, appPaymentLink: null, autoVerification: false },
+    { code: "aruba_bank", name: "Aruba Bank", fullName: ARUBA_BANK, ...r, sameBank: true, appPaymentLink: null, autoVerification: false, appStore: store("Aruba Bank") },
+    { code: "cmb", name: "CMB", fullName: "Caribbean Mercantile Bank N.V.", ...r, sameBank: false, appPaymentLink: null, autoVerification: false, appStore: store("CMB Aruba") },
+    { code: "rbc", name: "RBC Royal Bank", fullName: "RBC Royal Bank (Aruba) N.V.", ...r, sameBank: false, appPaymentLink: null, autoVerification: false, appStore: store("RBC Caribbean") },
   ];
 }
 
@@ -63,10 +70,16 @@ export const bankMaxMinor = () => Number(process.env.BANK_MAX_DEPOSIT_MINOR || 1
 
 // Unambiguous alphabet (no 0/O/1/I/L) so customers can type the reference reliably.
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
-export function newPaymentReference() {
+// Format: IP-<first 3 letters/digits of the customer's name, or of their email if no name>-<6 random>,
+// e.g. IP-JOH-4K7P9X. The random part keeps every reference unique.
+export function newPaymentReference(customer?: { name?: string | null; email?: string | null }) {
+  const clean = (v?: string | null) => (v || "").normalize("NFD").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const name = clean(customer?.name);
+  let prefix = (name.length >= 3 ? name : clean((customer?.email || "").split("@")[0]) || name).slice(0, 3);
+  prefix = prefix.padEnd(3, "X");
   let s = "";
-  for (let i = 0; i < 8; i++) s += ALPHABET[randomInt(ALPHABET.length)];
-  return `IP-${s.slice(0, 4)}-${s.slice(4)}`;
+  for (let i = 0; i < 6; i++) s += ALPHABET[randomInt(ALPHABET.length)];
+  return `IP-${prefix}-${s}`;
 }
 
 /**
@@ -81,6 +94,6 @@ export function bankTransferInfo(d: { provider: string; providerOrderId: string 
     beneficiaryName: reveal ? b.beneficiaryName : null, accountNumber: reveal ? b.accountNumber : null,
     beneficiaryBank: reveal ? b.beneficiaryBank : null,
     reference: d.providerOrderId, amountMinor: d.grossMinor, currency: d.currency,
-    appPaymentLink: b.appPaymentLink, autoVerification: b.autoVerification,
+    appPaymentLink: b.appPaymentLink, autoVerification: b.autoVerification, appStore: b.appStore,
   };
 }

@@ -76,7 +76,7 @@ export const templates = {
   }),
   bankPending: (d: DepositInfo & { bankName: string }) => ({
     subject: `Bank transfer started: ${formatMoney(d.grossMinor, d.currency)} · reference ${d.providerOrderId}`,
-    html: layout("We're waiting for your bank transfer", `Thanks! Once your ${esc(d.bankName)} transfer with reference <b>${esc(d.providerOrderId)}</b> arrives, your payment will be confirmed within 30 minutes and your IP Coins will be credited to your Island Pay account.`, depositRows(d).filter(([k]) => k !== "Reference"), { label: "View transfer details", href: `${site()}/#receipt/${d.id}` }, "Please include the payment reference in your transfer description so we can match your payment."),
+    html: layout("We're waiting for your bank transfer", `Thanks! Once your ${esc(d.bankName)} transfer with reference <b>${esc(d.providerOrderId)}</b> arrives, your payment will be confirmed within 0-5 minutes and your IP Coins will be credited to your Island Pay account.`, depositRows(d).filter(([k]) => k !== "Reference"), { label: "View transfer details", href: `${site()}/#receipt/${d.id}` }, "Please include the payment reference in your transfer description so we can match your payment."),
   }),
   bankConfirmed: (d: DepositInfo) => ({
     subject: `IP Coins credited: ${formatMoney(d.customerCreditMinor, d.currency)} · Island Pay receipt`,
@@ -88,7 +88,7 @@ export const templates = {
   }),
   adminBankPending: (d: DepositInfo & { bankName: string }) => ({
     subject: `[Island Pay] Bank transfer to confirm: ${formatMoney(d.grossMinor, d.currency)} · ${d.providerOrderId}`,
-    html: layout("New bank transfer to confirm", `Customer ${esc(d.email)} started a ${esc(d.bankName)} transfer. Customers were told it will be confirmed within 30 minutes. Check the Aruba Bank receiving account for this reference and amount, then confirm it in Admin → Deposits.`, depositRows(d), { label: "Open admin deposits", href: `${site()}/#admin` }, "Only confirm after the money is visible in the receiving account. Confirming credits the customer's IP Coins immediately."),
+    html: layout("New bank transfer to confirm", `Customer ${esc(d.email)} started a ${esc(d.bankName)} transfer. Customers were told it will be confirmed within 0-5 minutes. Check the Aruba Bank receiving account for this reference and amount, then confirm it in Admin → Deposits.`, depositRows(d), { label: "Open admin deposits", href: `${site()}/#admin` }, "Only confirm after the money is visible in the receiving account. Confirming credits the customer's IP Coins immediately."),
   }),
   adminSuspicious: (p: { reason: string; details: Row[] }) => ({
     subject: "[Island Pay] Suspicious transaction alert",
