@@ -9,7 +9,7 @@ import { audit } from "../../lib/audit.js";
 import { depositCurrency } from "../../lib/money.js";
 import { adminEmails, sendEmail, templates } from "../../lib/email.js";
 import { applyProviderOrder, reverseDepositTx, runEmails } from "../../lib/ledger.js";
-import { banxaCheckoutReady, banxaConfig, banxaWebhookReady, getOrder } from "../../lib/banxa.js";
+import { cryptoCheckoutReady, cryptoWebhookReady, nowpaymentsConfig, PROVIDER, refreshInvoice } from "../../lib/nowpayments.js";
 
 const destLabel = (d: typeof payoutDestinations.$inferSelect) =>
   d.type === "crypto" ? `${d.label} · ${d.asset} on ${d.network} · ${d.address}` : `${d.label} · ${d.bankName} · ${d.beneficiaryName} · ****${String(d.accountNumber || "").slice(-4)}`;
@@ -81,8 +81,8 @@ async function summary() {
       customersWithMismatch: Number(mismatchedCustomers?.n ?? 0),
     },
     integrations: {
-      banxaCheckout: banxaCheckoutReady(), banxaWebhook: banxaWebhookReady(), banxaEnvironment: banxaConfig().env,
-      webhookPath: banxaConfig().webhookPath,
+      cryptoCheckout: cryptoCheckoutReady(), cryptoWebhook: cryptoWebhookReady(), cryptoEnvironment: nowpaymentsConfig().environment,
+      webhookPath: nowpaymentsConfig().webhookPath, cardPayments: false, bankPayments: false,
       email: Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM), adminEmailConfigured: adminEmails().length > 0,
     },
   };
@@ -182,7 +182,10 @@ export default async (req: Request, context: Context) => {
       if (action === "refresh" && req.method === "POST") {
         const [dep] = await db.select().from(deposits).where(eq(deposits.id, id!));
         if (!dep?.providerOrderId) return error(409, "No provider order for this deposit.");
-        const out = await applyProviderOrder(await getOrder(dep.providerOrderId), `admin_refresh:${admin.email}`);
+        if (dep.provider !== PROVIDER) return error(409, `This deposit used the retired ${dep.provider} provider and cannot be refreshed.`);
+        const order = await refreshInvoice(dep.providerOrderId);
+        if (!order) return json({ result: "awaiting_payment" });
+        const out = await applyProviderOrder(order, `admin_refresh:${admin.email}`);
         context.waitUntil(runEmails(out.emails));
         return json({ result: out.result });
       }

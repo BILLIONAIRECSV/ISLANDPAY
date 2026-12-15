@@ -4,7 +4,7 @@ import { db, deposits, ledgerEntries } from "../../db/index.js";
 import { requireUser } from "../../lib/auth.js";
 import { assertSameOrigin, error, isUuid, json, readJson, siteUrl } from "../../lib/http.js";
 import { depositCurrency, maxDepositMinor, minDepositMinor, splitDeposit } from "../../lib/money.js";
-import { banxaCheckoutReady, createBuyOrder, getOrder, PROVIDER } from "../../lib/banxa.js";
+import { createBuyOrder, cryptoCheckoutReady, nowpaymentsConfig, PROVIDER, refreshInvoice } from "../../lib/nowpayments.js";
 import { applyProviderOrder, runEmails } from "../../lib/ledger.js";
 import { audit } from "../../lib/audit.js";
 
@@ -29,7 +29,7 @@ export default async (req: Request, context: Context) => {
     return json({ deposits: rows.map(publicDeposit) });
   }
 
-  // --- create deposit + Banxa checkout ---
+  // --- create deposit + NOWPayments crypto checkout ---
   if (!id && req.method === "POST") {
     const bad = assertSameOrigin(req);
     if (bad) return bad;
@@ -40,8 +40,8 @@ export default async (req: Request, context: Context) => {
     if (grossMinor < minDepositMinor() || grossMinor > maxDepositMinor()) return error(422, "Amount is outside the allowed range.");
     if (!isUuid(idempotencyKey)) return error(422, "Missing request key. Refresh and try again.");
     if (body.acceptFee !== true) return error(422, "Please confirm the 8.88% Island Pay fee before paying.");
-    if (!banxaCheckoutReady()) {
-      return error(503, "Card and bank payments are not enabled yet. No payment was taken and no credits were created.", { code: "provider_not_configured" });
+    if (!cryptoCheckoutReady()) {
+      return error(503, "Crypto checkout is temporarily unavailable. No payment was taken and no credits were created.", { code: "provider_not_configured" });
     }
 
     const [existing] = await db.select().from(deposits).where(and(eq(deposits.userId, user.id), eq(deposits.idempotencyKey, idempotencyKey)));
@@ -58,12 +58,13 @@ export default async (req: Request, context: Context) => {
 
     try {
       const order = await createBuyOrder({
-        depositId: dep.id, userId: user.id, email: user.email, grossMinor, currency,
-        redirectUrl: `${siteUrl(req)}/#receipt/${dep.id}`, ip: context.ip, originalUrl: `${siteUrl(req)}/#buy`,
+        depositId: dep.id, grossMinor, currency,
+        successUrl: `${siteUrl(req)}/#receipt/${dep.id}`, cancelUrl: `${siteUrl(req)}/#receipt/${dep.id}`,
+        ipnUrl: `${siteUrl(req)}${nowpaymentsConfig().webhookPath}`,
       });
       const [updated] = await db.update(deposits).set({ providerOrderId: order.orderId, checkoutUrl: order.checkoutUrl, status: "pending", updatedAt: new Date() })
         .where(eq(deposits.id, dep.id)).returning();
-      await audit(null, { actorId: user.id, actorEmail: user.email, action: "deposit_created", entityType: "deposit", entityId: dep.id, details: { ...split, currency, banxaOrder: order.orderId } });
+      await audit(null, { actorId: user.id, actorEmail: user.email, action: "deposit_created", entityType: "deposit", entityId: dep.id, details: { ...split, currency, nowpaymentsInvoice: order.orderId } });
       return json({ deposit: publicDeposit(updated), checkoutUrl: order.checkoutUrl }, 201);
     } catch (e: any) {
       await db.update(deposits).set({ status: "failed", failureReason: `Checkout could not be created: ${String(e?.message || e).slice(0, 300)}`, updatedAt: new Date() }).where(eq(deposits.id, dep.id));
@@ -87,14 +88,15 @@ export default async (req: Request, context: Context) => {
     });
   }
 
-  // --- refresh status from Banxa (authoritative lookup; same idempotent path as webhooks) ---
+  // --- refresh status from NOWPayments (authoritative lookup; same idempotent path as webhooks) ---
   if (action === "refresh" && req.method === "POST") {
     const bad = assertSameOrigin(req);
     if (bad) return bad;
-    if (!dep.providerOrderId || !banxaCheckoutReady()) return json({ deposit: publicDeposit(dep), result: "no_provider_order" });
+    if (dep.provider !== PROVIDER || !dep.providerOrderId || !cryptoCheckoutReady()) return json({ deposit: publicDeposit(dep), result: "no_provider_order" });
     if (["succeeded", "refunded", "reversed"].includes(dep.status)) return json({ deposit: publicDeposit(dep), result: "final" });
     try {
-      const order = await getOrder(dep.providerOrderId);
+      const order = await refreshInvoice(dep.providerOrderId);
+      if (!order) return json({ deposit: publicDeposit(dep), result: "awaiting_payment" });
       const out = await applyProviderOrder(order, "customer_refresh");
       context.waitUntil(runEmails(out.emails));
       const [fresh] = await db.select().from(deposits).where(eq(deposits.id, dep.id));

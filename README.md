@@ -11,8 +11,11 @@ send bank/crypto payouts without a provider-specific, verified integration.
 - Netlify Functions: `create-deposit`, `payment-webhook`, `request-company-withdrawal`.
 - Supabase: authentication, PostgreSQL balances and immutable ledger.
 - Resend: transactional email.
-- Payment provider: connect Banxa (or another provider) only after confirming Aruba
-  onboarding, product availability, webhook signature rules, currencies and settlement.
+- Crypto payments: NOWPayments hosted invoices (`lib/nowpayments.ts`), confirmed via the
+  signed IPN webhook at `/api/webhooks/nowpayments` (needs `NOWPAYMENTS_API_KEY` and
+  `NOWPAYMENTS_IPN_SECRET`). Banxa has been removed.
+- Card (Visa/Mastercard) and bank payments: not enabled. They need an approved fiat
+  payment provider and a dedicated integration before they can be switched on.
 
 ## Add to your existing repository
 Copy these files into the root of your existing GitHub repository. Do not replace your
@@ -44,9 +47,8 @@ Set these environment variables in Netlify Site configuration → Environment va
 Deploy to Netlify after setting variables.
 
 ## Important integration steps still required
-1. **Provider adapter:** implement the exact Banxa API request and webhook signature
-   verification from Banxa's current merchant documentation. The included webhook
-   returns 501 until this is implemented. Never guess signature headers or payload fields.
+1. **Card/bank provider:** choose and get approved by a fiat card/bank processor, then
+   implement its adapter. Never guess signature headers or payload fields.
 2. Configure the provider's webhook URL:
    `https://YOUR-DOMAIN/.netlify/functions/payment-webhook`
 3. Set provider events for confirmed/settled successful deposits and reversals.
