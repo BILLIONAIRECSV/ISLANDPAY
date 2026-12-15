@@ -31,6 +31,7 @@ async function npFetch(path: string, init: RequestInit = {}) {
 }
 
 export async function createInvoice(p: { orderId: string; amountMinor: number; description: string; site: string }) {
+  p = { ...p, site: p.site.replace(/^http:\/\/(?!localhost)/, "https://") }; // live callbacks must be HTTPS
   const r = await npFetch("/invoice", { method: "POST", body: JSON.stringify({
     price_amount: Number(minorToDecimal(p.amountMinor)), price_currency: "usd", order_id: p.orderId, order_description: p.description,
     ipn_callback_url: `${p.site}/api/webhooks/nowpayments`, success_url: `${p.site}/#wallet`, cancel_url: `${p.site}/#wallet`, is_fee_paid_by_user: false,
