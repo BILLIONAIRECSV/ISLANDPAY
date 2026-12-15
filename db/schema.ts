@@ -63,6 +63,8 @@ export const deposits = pgTable("deposits", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
   succeededAt: ts("succeeded_at"),
   reversedAt: ts("reversed_at"),
+  // Set when the customer clears this item from their activity list. The record itself is kept.
+  hiddenByCustomerAt: ts("hidden_by_customer_at"),
 }, (t) => [
   uniqueIndex("deposits_provider_order_uq").on(t.provider, t.providerOrderId),
   uniqueIndex("deposits_idempotency_uq").on(t.userId, t.idempotencyKey),

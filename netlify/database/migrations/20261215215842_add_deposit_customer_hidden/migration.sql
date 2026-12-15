@@ -1,0 +1,1 @@
+ALTER TABLE "deposits" ADD COLUMN "hidden_by_customer_at" timestamp with time zone;

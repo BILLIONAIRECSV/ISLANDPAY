@@ -1,5 +1,5 @@
 import type { Config, Context } from "@netlify/functions";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { db, deposits, ledgerEntries } from "../../db/index.js";
 import { isEmailVerified, requireUser } from "../../lib/auth.js";
 import { assertSameOrigin, error, isUuid, json, readJson, siteUrl } from "../../lib/http.js";
@@ -28,8 +28,19 @@ export default async (req: Request, context: Context) => {
 
   // --- list own deposits ---
   if (!id && req.method === "GET") {
-    const rows = await db.select().from(deposits).where(eq(deposits.userId, user.id)).orderBy(desc(deposits.createdAt)).limit(200);
+    const rows = await db.select().from(deposits).where(and(eq(deposits.userId, user.id), isNull(deposits.hiddenByCustomerAt)))
+      .orderBy(desc(deposits.createdAt)).limit(200);
     return json({ deposits: rows.map((r) => publicDeposit(r)) });
+  }
+
+  // --- clear all own activity (hides items from the customer's list; records are kept for the ledger and admins) ---
+  if (!id && req.method === "DELETE") {
+    const bad = assertSameOrigin(req);
+    if (bad) return bad;
+    const cleared = await db.update(deposits).set({ hiddenByCustomerAt: new Date() })
+      .where(and(eq(deposits.userId, user.id), isNull(deposits.hiddenByCustomerAt))).returning({ id: deposits.id });
+    if (cleared.length) await audit(null, { actorId: user.id, actorEmail: user.email, action: "activity_cleared", entityType: "deposit", details: { count: cleared.length, ids: cleared.map((c) => c.id) } });
+    return json({ cleared: cleared.length });
   }
 
   // --- create deposit + NOWPayments crypto checkout ---
@@ -80,6 +91,15 @@ export default async (req: Request, context: Context) => {
   const [dep] = await db.select().from(deposits).where(eq(deposits.id, id!));
   // Customers can only see their own deposits; admins can see any.
   if (!dep || (dep.userId !== user.id && !user.isAdmin)) return error(404, "Not found");
+
+  // --- clear one item from own activity ---
+  if (!action && req.method === "DELETE") {
+    const bad = assertSameOrigin(req);
+    if (bad) return bad;
+    if (dep.userId !== user.id) return error(404, "Not found");
+    await db.update(deposits).set({ hiddenByCustomerAt: new Date() }).where(and(eq(deposits.id, dep.id), isNull(deposits.hiddenByCustomerAt)));
+    return json({ cleared: 1 });
+  }
 
   // --- receipt ---
   if (!action && req.method === "GET") {
