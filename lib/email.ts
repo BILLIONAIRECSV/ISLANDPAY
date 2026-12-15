@@ -94,6 +94,14 @@ export const templates = {
     subject: `[Island Pay] Customer says they paid: ${formatMoney(d.grossMinor, d.currency)} · ${d.providerOrderId}`,
     html: layout("Customer marked a bank transfer as paid", `Customer ${esc(d.email)} pressed “I've made the payment” for a ${esc(d.bankName)} transfer with reference <b>${esc(d.providerOrderId)}</b>. Their ${esc(formatMoney(d.customerCreditMinor, d.currency))} in IP Coins now show as <b>pending approval</b> in their account. Check the Aruba Bank receiving account for this reference and amount, then approve it in Admin → Deposits with “Confirm received” to release the IP Coins, or choose “Not received”.`, [["Customer", d.email], ...depositRows(d)], { label: "Verify & approve in admin", href: `${site()}/#admin` }, "Only approve after the money is visible in the receiving account. Approving credits the customer's IP Coins immediately."),
   }),
+  bankCancelled: (d: DepositInfo & { bankName: string }) => ({
+    subject: `Bank transfer cancelled · reference ${d.providerOrderId}`,
+    html: layout("Your bank transfer was cancelled", `You cancelled your ${esc(d.bankName)} transfer with reference <b>${esc(d.providerOrderId)}</b>. No money was taken, no IP Coins were added and no Island Pay fee was charged. Please don't send money using this reference. You can buy credits again at any time.`, depositRows(d).filter(([k]) => !k.startsWith("Credits") && !k.startsWith("Island")), { label: "Buy credits again", href: `${site()}/#buy` }),
+  }),
+  adminBankCancelled: (d: DepositInfo & { bankName: string }) => ({
+    subject: `[Island Pay] Bank transfer cancelled by customer: ${formatMoney(d.grossMinor, d.currency)} · ${d.providerOrderId}`,
+    html: layout("Customer cancelled a bank transfer", `Customer ${esc(d.email)} cancelled their ${esc(d.bankName)} transfer with reference <b>${esc(d.providerOrderId)}</b> before sending it. No IP Coins were credited and no fee was recorded. There is nothing to approve. If money with this reference still arrives, contact the customer before taking any action.`, [["Customer", d.email], ...depositRows(d)], { label: "Open admin dashboard", href: `${site()}/#admin` }),
+  }),
   adminSuspicious: (p: { reason: string; details: Row[] }) => ({
     subject: "[Island Pay] Suspicious transaction alert",
     html: layout("Suspicious transaction alert", esc(p.reason), p.details, { label: "Review now", href: `${site()}/#admin` }, "No funds were credited automatically for mismatched or unverified events."),

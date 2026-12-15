@@ -1,5 +1,5 @@
 import type { Config, Context } from "@netlify/functions";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, like, sql } from "drizzle-orm";
 import {
   db, deposits, companyBalances, customerBalances, ledgerEntries, withdrawals, payoutDestinations, auditLog, emailEvents, webhookEvents,
 } from "../../db/index.js";
@@ -30,6 +30,18 @@ async function summary() {
     status: deposits.status, count: sql<number>`count(*)::int`,
     gross: sql<number>`coalesce(sum(${deposits.grossMinor}),0)::bigint`, providerFees: sql<number>`coalesce(sum(${deposits.providerFeeMinor}),0)::bigint`,
   }).from(deposits).where(eq(deposits.currency, currency)).groupBy(deposits.status);
+  // Local bank transfers by what the customer did: still to send, told us they paid, or cancelled themselves.
+  const bankBy = await db.select({ providerStatus: deposits.providerStatus, status: deposits.status, count: sql<number>`count(*)::int`, gross: sql<number>`coalesce(sum(${deposits.grossMinor}),0)::bigint` })
+    .from(deposits).where(and(eq(deposits.currency, currency), like(deposits.provider, "bank:%"))).groupBy(deposits.providerStatus, deposits.status);
+  const bankSum = (f: (r: (typeof bankBy)[number]) => boolean) => {
+    const rows = bankBy.filter(f);
+    return { count: rows.reduce((a, r) => a + Number(r.count), 0), grossMinor: rows.reduce((a, r) => a + Number(r.gross), 0) };
+  };
+  const bankTransfers = {
+    awaitingTransfer: bankSum((r) => r.status === "pending" && r.providerStatus !== "customer_marked_paid"),
+    customerMarkedPaid: bankSum((r) => r.status === "pending" && r.providerStatus === "customer_marked_paid"),
+    cancelledByCustomer: bankSum((r) => r.providerStatus === "customer_cancelled"),
+  };
   const depBy = Object.fromEntries(dep.map((r) => [r.status, { count: r.count, grossMinor: Number(r.gross), providerFeesMinor: Number(r.providerFees) }]));
   const providerFeesMinor = Number(depBy.succeeded?.providerFeesMinor ?? 0);
   const companyBearsProviderFees = process.env.PROVIDER_FEES_BORNE_BY_COMPANY === "true";
@@ -74,6 +86,7 @@ async function summary() {
       failedCount: wd.filter((r) => ["failed", "rejected"].includes(r.status)).reduce((a, r) => a + r.count, 0),
     },
     deposits: depBy,
+    bankTransfers,
     customers: { totalCreditsOutstandingMinor: Number(cb.total) },
     reconciliation: {
       companyRevenueMatchesLedger: ledgerRevenue === Number(c.earnedMinor) - Number(c.reversedMinor),

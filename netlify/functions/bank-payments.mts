@@ -42,7 +42,13 @@ export default async (req: Request, context: Context) => {
       .where(and(eq(deposits.id, dep.id), eq(deposits.status, "pending"), sql`${deposits.providerStatus} is distinct from ${MARKED_PAID}`)).returning();
     if (!updated) return error(409, "This bank transfer can no longer be cancelled.");
     await audit(null, { actorId: user.id, actorEmail: user.email, action: "bank_transfer_cancelled_by_customer", entityType: "deposit", entityId: dep.id, details: { reference: dep.providerOrderId, gross: dep.grossMinor } });
-    return json({ deposit: { id: updated.id, status: updated.status, providerStatus: updated.providerStatus } });
+    // Tell the customer and the admins, so nobody keeps waiting for (or approving) money under this reference.
+    const info = { ...updated, bankName: bankFromProvider(dep.provider)?.name || "Bank" };
+    context.waitUntil((async () => {
+      await sendEmail(updated.email, templates.bankCancelled(info), "bank_cancelled", dep.id);
+      await sendEmail(adminEmails(), templates.adminBankCancelled(info), "admin_bank_cancelled", dep.id);
+    })());
+    return json({ deposit: { id: updated.id, status: updated.status, providerStatus: updated.providerStatus }, canBuyAgain: true });
   }
   if (depositId) {
     if (req.method !== "POST") return error(405, "Method not allowed");
@@ -99,13 +105,19 @@ export default async (req: Request, context: Context) => {
 
     // Same request repeated (double tap, retry): return the same payment, never a second one.
     const [existing] = await db.select().from(deposits).where(and(eq(deposits.userId, user.id), eq(deposits.idempotencyKey, idempotencyKey)));
-    if (existing) return json({ deposit: { id: existing.id }, bankTransfer: bankTransferInfo(existing, true) });
+    if (existing) {
+      // A request key that belongs to a cancelled/closed transfer must never bring that transfer back:
+      // tell the app to start a fresh purchase instead.
+      if (existing.status !== "pending") return error(409, "That payment request was already closed. Please try again.", { code: "stale_request" });
+      return json({ deposit: { id: existing.id }, bankTransfer: bankTransferInfo(existing, true) });
+    }
 
     const [{ open }] = await db.select({ open: sql<number>`count(*)::int` }).from(deposits).where(and(
       eq(deposits.userId, user.id), like(deposits.provider, `${BANK_PROVIDER_PREFIX}%`), eq(deposits.status, "pending"),
       gte(deposits.createdAt, new Date(Date.now() - 24 * 3600 * 1000)),
     ));
-    if (open >= MAX_OPEN_PER_DAY) return error(429, "You have several bank transfers waiting for confirmation. Please complete or wait for those first.");
+    // Cancelled transfers are closed (status "failed"), so they never count towards this limit.
+    if (open >= MAX_OPEN_PER_DAY) return error(429, "You have several bank transfers waiting for payment. Cancel the ones you won't send (Activity → Cancel transfer) or wait for those to be confirmed, then try again.", { code: "too_many_open" });
 
     const currency = bankCurrency();
     const split = splitDeposit(grossMinor); // server-side; client figures are never trusted
