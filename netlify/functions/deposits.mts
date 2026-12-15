@@ -1,20 +1,23 @@
 import type { Config, Context } from "@netlify/functions";
 import { and, desc, eq } from "drizzle-orm";
 import { db, deposits, ledgerEntries } from "../../db/index.js";
-import { requireUser } from "../../lib/auth.js";
+import { isEmailVerified, requireUser } from "../../lib/auth.js";
 import { assertSameOrigin, error, isUuid, json, readJson, siteUrl } from "../../lib/http.js";
 import { depositCurrency, maxDepositMinor, minDepositMinor, splitDeposit } from "../../lib/money.js";
 import { createBuyOrder, cryptoCheckoutReady, nowpaymentsConfig, PROVIDER, refreshInvoice } from "../../lib/nowpayments.js";
 import { applyProviderOrder, runEmails } from "../../lib/ledger.js";
 import { audit } from "../../lib/audit.js";
+import { bankTransferInfo, isBankProvider } from "../../lib/banks.js";
 
-const publicDeposit = (d: typeof deposits.$inferSelect) => ({
+const publicDeposit = (d: typeof deposits.$inferSelect, revealBank: boolean = false) => ({
   id: d.id, provider: d.provider, providerOrderId: d.providerOrderId, currency: d.currency,
   grossMinor: d.grossMinor, companyFeeMinor: d.companyFeeMinor, customerCreditMinor: d.customerCreditMinor,
   status: d.status, providerStatus: d.providerStatus, settlementStatus: d.settlementStatus,
   checkoutUrl: ["created", "pending"].includes(d.status) ? d.checkoutUrl : null,
   cryptoAsset: d.cryptoAsset, cryptoAmount: d.cryptoAmount, transactionHash: d.transactionHash,
   failureReason: d.failureReason, createdAt: d.createdAt, succeededAt: d.succeededAt, reversedAt: d.reversedAt, email: d.email,
+  // Local bank transfers: beneficiary details + payment reference (null for crypto deposits).
+  bankTransfer: bankTransferInfo(d, revealBank),
 });
 
 export default async (req: Request, context: Context) => {
@@ -26,7 +29,7 @@ export default async (req: Request, context: Context) => {
   // --- list own deposits ---
   if (!id && req.method === "GET") {
     const rows = await db.select().from(deposits).where(eq(deposits.userId, user.id)).orderBy(desc(deposits.createdAt)).limit(200);
-    return json({ deposits: rows.map(publicDeposit) });
+    return json({ deposits: rows.map((r) => publicDeposit(r)) });
   }
 
   // --- create deposit + NOWPayments crypto checkout ---
@@ -81,8 +84,10 @@ export default async (req: Request, context: Context) => {
   // --- receipt ---
   if (!action && req.method === "GET") {
     const entries = await db.select().from(ledgerEntries).where(eq(ledgerEntries.depositId, dep.id)).orderBy(ledgerEntries.id);
+    // Bank account details only for the owner, and only once their email is verified.
+    const revealBank = isBankProvider(dep.provider) && dep.userId === user.id && (await isEmailVerified(user.id));
     return json({
-      deposit: publicDeposit(dep),
+      deposit: publicDeposit(dep, revealBank),
       ledger: entries.filter((e) => user.isAdmin || e.account === "customer_credit")
         .map((e) => ({ id: e.id, account: e.account, direction: e.direction, kind: e.kind, amountMinor: e.amountMinor, memo: e.memo, createdAt: e.createdAt })),
     });

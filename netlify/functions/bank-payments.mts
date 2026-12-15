@@ -1,0 +1,98 @@
+import type { Config, Context } from "@netlify/functions";
+import { adminEmails, sendEmail, templates } from "../../lib/email.js";
+import { and, eq, gte, like, sql } from "drizzle-orm";
+import { db, deposits } from "../../db/index.js";
+import { isEmailVerified, requireUser } from "../../lib/auth.js";
+import { assertSameOrigin, error, isUuid, json, readJson } from "../../lib/http.js";
+import { parseDecimalToMinor, splitDeposit } from "../../lib/money.js";
+import { audit } from "../../lib/audit.js";
+import {
+  BANK_PROVIDER_PREFIX, bankCurrency, bankMaxMinor, bankMinMinor, bankProvider, bankReady, bankTransferInfo, banks, findBank, newPaymentReference,
+} from "../../lib/banks.js";
+
+const MAX_OPEN_PER_DAY = 5;
+
+const config_ = () => ({
+  currency: bankCurrency(), feePercent: "8.88", creditPercent: "91.12",
+  minMinor: bankMinMinor(), maxMinor: bankMaxMinor(),
+  presetsMinor: [5_000, 10_000, 25_000, 50_000, 100_000, 250_000],
+  // Account numbers are only revealed to a logged-in customer once a payment reference exists.
+  banks: banks().map((b) => ({ code: b.code, name: b.name, fullName: b.fullName, available: bankReady(b), appPaymentLink: b.appPaymentLink, autoVerification: b.autoVerification })),
+});
+
+export default async (req: Request, context: Context) => {
+  // --- public: bank list + quote (fee recalculated again on create) ---
+  if (req.method === "GET") {
+    const base = config_();
+    const amount = new URL(req.url).searchParams.get("amount");
+    if (amount == null) return json(base);
+    const gross = parseDecimalToMinor(amount);
+    if (gross == null) return error(422, "Enter a valid amount with up to 2 decimals.");
+    if (gross < base.minMinor || gross > base.maxMinor) return error(422, "Amount is outside the allowed range.", base);
+    return json({ ...base, ...splitDeposit(gross), totalPaymentMinor: gross });
+  }
+
+  // --- create a pending bank transfer with a unique payment reference ---
+  if (req.method === "POST") {
+    const user = await requireUser();
+    if (user instanceof Response) return user;
+    const bad = assertSameOrigin(req);
+    if (bad) return bad;
+    const body = await readJson(req);
+    const bank = findBank(body.bank);
+    const grossMinor = Number(body.amountMinor);
+    const idempotencyKey = String(body.idempotencyKey || "");
+    if (!bank) return error(422, "Please choose your bank.");
+    if (!bankReady(bank)) return error(503, `${bank.name} transfers are not available yet. Please choose another bank.`, { code: "bank_not_configured" });
+    if (!Number.isSafeInteger(grossMinor)) return error(422, "Invalid amount.");
+    if (grossMinor < bankMinMinor() || grossMinor > bankMaxMinor()) return error(422, "Amount is outside the allowed range.");
+    if (!isUuid(idempotencyKey)) return error(422, "Missing request key. Refresh and try again.");
+    if (body.acceptFee !== true) return error(422, "Please confirm the 8.88% Island Pay fee before continuing.");
+    // Bank account details are only given to customers with a verified email address.
+    if (!(await isEmailVerified(user.id))) {
+      return error(403, "Please verify your email address before paying by bank transfer. Check your inbox for the confirmation link.", { code: "email_not_verified" });
+    }
+
+    // Same request repeated (double tap, retry): return the same payment, never a second one.
+    const [existing] = await db.select().from(deposits).where(and(eq(deposits.userId, user.id), eq(deposits.idempotencyKey, idempotencyKey)));
+    if (existing) return json({ deposit: { id: existing.id }, bankTransfer: bankTransferInfo(existing, true) });
+
+    const [{ open }] = await db.select({ open: sql<number>`count(*)::int` }).from(deposits).where(and(
+      eq(deposits.userId, user.id), like(deposits.provider, `${BANK_PROVIDER_PREFIX}%`), eq(deposits.status, "pending"),
+      gte(deposits.createdAt, new Date(Date.now() - 24 * 3600 * 1000)),
+    ));
+    if (open >= MAX_OPEN_PER_DAY) return error(429, "You have several bank transfers waiting for confirmation. Please complete or wait for those first.");
+
+    const currency = bankCurrency();
+    const split = splitDeposit(grossMinor); // server-side; client figures are never trusted
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const reference = newPaymentReference();
+      try {
+        const [dep] = await db.insert(deposits).values({
+          userId: user.id, email: user.email, provider: bankProvider(bank.code), providerOrderId: reference, idempotencyKey, currency, ...split,
+          status: "pending", providerStatus: "awaiting_transfer",
+        }).returning();
+        await audit(null, { actorId: user.id, actorEmail: user.email, action: "bank_transfer_created", entityType: "deposit", entityId: dep.id, details: { ...split, currency, bank: bank.code, reference } });
+        const info = { ...dep, bankName: bank.name };
+        context.waitUntil((async () => {
+          await sendEmail(dep.email, templates.bankPending(info), "bank_pending", dep.id);
+          await sendEmail(adminEmails(), templates.adminBankPending(info), "admin_bank_pending", dep.id);
+        })());
+        return json({ deposit: { id: dep.id }, bankTransfer: bankTransferInfo(dep, true) }, 201);
+      } catch (e: any) {
+        const msg = String(e?.message || e) + String(e?.cause?.message || "");
+        if (/deposits_idempotency_uq/.test(msg)) {
+          const [dup] = await db.select().from(deposits).where(and(eq(deposits.userId, user.id), eq(deposits.idempotencyKey, idempotencyKey)));
+          if (dup) return json({ deposit: { id: dup.id }, bankTransfer: bankTransferInfo(dup, true) });
+        }
+        if (!/deposits_provider_order_uq|duplicate key/.test(msg)) throw e;
+        // reference collision: retry with a new one
+      }
+    }
+    return error(500, "Could not create a payment reference. Please try again.");
+  }
+
+  return error(405, "Method not allowed");
+};
+
+export const config: Config = { path: "/api/bank-payments" };

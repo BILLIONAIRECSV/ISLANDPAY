@@ -14,8 +14,13 @@ send bank/crypto payouts without a provider-specific, verified integration.
 - Crypto payments: NOWPayments hosted invoices (`lib/nowpayments.ts`), confirmed via the
   signed IPN webhook at `/api/webhooks/nowpayments` (needs `NOWPAYMENTS_API_KEY` and
   `NOWPAYMENTS_IPN_SECRET`). Banxa has been removed.
-- Card (Visa/Mastercard) and bank payments: not enabled. They need an approved fiat
-  payment provider and a dedicated integration before they can be switched on.
+- Card (Visa/Mastercard): not enabled. It needs an approved fiat payment provider.
+- Pay with Local Bank (`lib/banks.ts`, `/api/bank-payments`): manual AWG transfers to Aruba Bank,
+  CMB or RBC Royal Bank with a unique `IP-XXXX-XXXX` reference. None of these banks publishes a
+  payment link, app deep link or transfer-verification API, so bank deposits stay `pending` and
+  are never credited automatically. All three banks pay into the same Aruba Bank receiving account
+  (CMB/RBC customers make a local interbank transfer). Account details are only returned to
+  logged-in customers whose Identity email is confirmed.
 
 ## Add to your existing repository
 Copy these files into the root of your existing GitHub repository. Do not replace your

@@ -156,6 +156,25 @@ nav,nav.wide{max-width:none}
 /* Large desktop */
 @media(min-width:1440px){.app{--cw:1200px}.app.wide{--cw:1400px}nav,nav.wide{padding:0 max(32px,calc((100% - 1400px) / 2))}}
 @media print{.app>:not(.hero){margin-left:0;margin-right:0}nav a.brand{display:none}}
+/* ===== Pay with Local Bank ===== */
+.banks{display:grid;gap:10px;margin-top:8px}
+.bankopt{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:1.5px solid var(--bd);background:var(--card);color:var(--tx);border-radius:16px;padding:14px;font:inherit;cursor:pointer;min-height:64px}
+.bankopt.on{border-color:var(--ocean);background:rgba(10,102,178,.08);box-shadow:0 0 0 3px rgba(10,102,178,.12)}
+.bankopt[disabled]{opacity:.55;cursor:not-allowed}
+.bankopt .bi{flex:none;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-weight:800;font-size:13px;color:#fff;background:linear-gradient(135deg,var(--ocean),var(--tq))}
+.bankopt .bi.cmb{background:linear-gradient(135deg,#12805c,#19c3a0)}.bankopt .bi.rbc{background:linear-gradient(135deg,#0a3a72,#2f6fd6)}
+.bankopt b{display:block;font-size:15px}.bankopt small{color:var(--mut);font-size:12px}
+.bankopt .rd{margin-left:auto;width:20px;height:20px;border-radius:50%;border:2px solid var(--bd);flex:none}.bankopt.on .rd{border:6px solid var(--ocean)}
+.copyrow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid var(--bd)}
+.copyrow .v{font-weight:800;word-break:break-all}.copyrow .k{color:var(--mut);font-size:12px;font-weight:700;display:block}
+.copybtn{flex:none;border:1px solid var(--bd);background:var(--card);color:var(--ocean);border-radius:10px;padding:9px 12px;font:inherit;font-size:13px;font-weight:800;cursor:pointer;min-width:72px}
+.copybtn.done{background:#e3f6ee;color:#0b6a4a;border-color:#bfe8d4}
+.refbox{background:linear-gradient(135deg,#06223d,#0a66b2);color:#fff;border-radius:16px;padding:16px;margin:12px 0;text-align:center}
+.refbox small{opacity:.8;font-weight:700;letter-spacing:.4px;text-transform:uppercase;font-size:11px}.refbox .r{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:26px;font-weight:800;letter-spacing:1px;margin:4px 0 10px}
+.refbox .copybtn{background:rgba(255,255,255,.15);color:#fff;border-color:rgba(255,255,255,.35)}
+.steps{margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.6}.steps li{margin-bottom:6px}
+.paywith{display:grid;gap:10px;margin-top:12px}
+@media(min-width:1024px){.paywith{grid-template-columns:1fr 1fr;max-width:860px}.paywith .btn{max-width:none}}
 </style>
 </head>
 <body>

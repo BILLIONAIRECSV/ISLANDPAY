@@ -6,9 +6,10 @@ import {
 import { requireAdmin, type AuthUser } from "../../lib/auth.js";
 import { assertSameOrigin, error, isUuid, json, readJson } from "../../lib/http.js";
 import { audit } from "../../lib/audit.js";
-import { depositCurrency } from "../../lib/money.js";
+import { depositCurrency, parseDecimalToMinor } from "../../lib/money.js";
 import { adminEmails, sendEmail, templates } from "../../lib/email.js";
-import { applyProviderOrder, reverseDepositTx, runEmails } from "../../lib/ledger.js";
+import { applyProviderOrder, confirmBankTransferTx, rejectBankTransferTx, reverseDepositTx, runEmails } from "../../lib/ledger.js";
+import { isBankProvider } from "../../lib/banks.js";
 import { cryptoCheckoutReady, cryptoWebhookReady, nowpaymentsConfig, PROVIDER, refreshInvoice } from "../../lib/nowpayments.js";
 
 const destLabel = (d: typeof payoutDestinations.$inferSelect) =>
@@ -178,6 +179,28 @@ export default async (req: Request, context: Context) => {
         if ("err" in res) return res.err;
         context.waitUntil(runEmails(res.emails));
         return json({ deposit: res.deposit });
+      }
+      // Local bank transfers: confirmed by an administrator after checking the receiving account.
+      if ((action === "confirm-bank" || action === "reject-bank") && req.method === "POST") {
+        if (body.confirm !== true) return error(422, "Confirmation required.");
+        const bankTxRef = String(body.bankTxRef || "").trim().slice(0, 120);
+        const reason = String(body.reason || "").trim().slice(0, 500);
+        const amountReceivedMinor = parseDecimalToMinor(body.amountReceived);
+        if (action === "confirm-bank" && !bankTxRef) return error(422, "Enter the bank's transaction reference for the incoming transfer.");
+        if (action === "confirm-bank" && amountReceivedMinor == null) return error(422, "Enter the amount received.");
+        if (action === "reject-bank" && !reason) return error(422, "Enter a reason.");
+        const res = await db.transaction(async (tx) => {
+          const [dep] = await tx.select().from(deposits).where(eq(deposits.id, id!)).for("update");
+          if (!dep || !isBankProvider(dep.provider)) return { err: error(404, "Bank transfer not found.") };
+          return action === "confirm-bank"
+            ? confirmBankTransferTx(tx, dep, { bankTxRef, amountReceivedMinor: amountReceivedMinor! }, admin)
+            : rejectBankTransferTx(tx, dep, reason, admin);
+        });
+        if ("err" in res) return res.err;
+        if (res.result === "amount_mismatch") return error(409, "The amount received does not match the expected transfer amount. No IP Coins were credited.");
+        if (res.result === "not_pending") return error(409, `This transfer is no longer pending (current: ${res.deposit.status}).`);
+        context.waitUntil(runEmails(res.emails));
+        return json({ result: res.result, deposit: res.deposit });
       }
       if (action === "refresh" && req.method === "POST") {
         const [dep] = await db.select().from(deposits).where(eq(deposits.id, id!));
