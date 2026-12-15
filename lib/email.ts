@@ -3,7 +3,7 @@ import { db, emailEvents } from "../db/index.js";
 import { formatMoney } from "./money.js";
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
-const site = () => (process.env.SITE_URL || process.env.URL || "https://islandpay.netlify.app").replace(/\/$/, "");
+const site = () => (process.env.SITE_URL || process.env.URL || "https://islandpays.com").replace(/\/$/, "");
 export const adminEmails = () => (process.env.ADMIN_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
 
 type Row = [string, string];
