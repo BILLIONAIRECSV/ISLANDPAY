@@ -8,6 +8,8 @@ import { audit } from "../../lib/audit.js";
 import { COIN, PACKAGES, coinsToUsdMinor, lockCoinBalance, moveCoins } from "../../lib/coins.js";
 import { CXPAY, cxpayConfig, cxpayReady, cxpaySale, estimateCardFee } from "../../lib/cxpay.js";
 import { NETWORKS, cryptoConfig, decimalsOf, formatBase, liveRates, networkOf, validateAddress, type Asset } from "../../lib/crypto.js";
+import { NOWPAYMENTS, createInvoice, npConfig, npReady } from "../../lib/nowpayments.js";
+import { siteUrl } from "../../lib/http.js";
 import { adminEmails, sendEmail, templates } from "../../lib/email.js";
 
 const ref = () => "IPX-" + randomBytes(6).toString("base64url").toUpperCase().replace(/[^A-Z0-9]/g, "X").slice(0, 8);
@@ -30,6 +32,7 @@ export default async (req: Request, context: Context) => {
     return json({
       coins: Number(bal?.availableMinor ?? 0), coinsPerUsd: 10, packages: PACKAGES,
       card: { provider: "CX Pay (Aruba Bank)", ready: cxpayReady(), testMode: !c.production, tokenizationKey: cxpayReady() ? c.tokenizationKey : null, collectJsUrl: `${c.baseUrl}/token/Collect.js` },
+      cryptoPay: { provider: "NOWPayments", ready: npReady(), testMode: !npConfig().production },
       bank: { provider: "Sentoo", ready: false },
       crypto: { mode: cc.mode, networks: NETWORKS, serviceFeeBps: cc.serviceFeeBps, networkFeeMinor: cc.networkFeeMinor, minCoins: cc.minCoins, maxCoins: cc.maxCoins },
       orders: orders.map(pubOrder), redemptions: reds.map(pubRed),
@@ -80,6 +83,32 @@ export default async (req: Request, context: Context) => {
       return u;
     });
     return json({ order: pubOrder(paid) }, 201);
+  }
+
+  // ---- buy an IP Coin package with crypto via NOWPayments hosted checkout. Coins credited only from the verified IPN. ----
+  if (req.method === "POST" && action === "purchase-crypto") {
+    const pkg = PACKAGES.find((p) => p.id === body.packageId);
+    const key = String(body.idempotencyKey || "");
+    if (!pkg) return error(422, "Choose a coin package.");
+    if (!isUuid(key)) return error(422, "Missing request key. Refresh and try again.");
+    if (!npReady()) return error(503, "Crypto checkout is not enabled yet. No payment was taken.", { code: "provider_not_configured" });
+    await db.insert(coinOrders).values({ userId: user.id, email: user.email, provider: NOWPAYMENTS, method: "crypto", packageId: pkg.id, idempotencyKey: key, amountMinor: pkg.amountMinor, coins: pkg.coins, testMode: !npConfig().production, status: "created" }).onConflictDoNothing();
+    const [order] = await db.update(coinOrders).set({ status: "pending", updatedAt: new Date() })
+      .where(and(eq(coinOrders.userId, user.id), eq(coinOrders.idempotencyKey, key), eq(coinOrders.status, "created"))).returning();
+    if (!order) {
+      const [ex] = await db.select().from(coinOrders).where(and(eq(coinOrders.userId, user.id), eq(coinOrders.idempotencyKey, key)));
+      const url = ex?.providerResponse?.startsWith("invoice:") ? ex.providerResponse.split(" ")[1] : null;
+      return url ? json({ order: pubOrder(ex), checkoutUrl: url }) : error(409, "This payment is already being processed.");
+    }
+    try {
+      const inv = await createInvoice({ orderId: order.id, amountMinor: pkg.amountMinor, description: `Island Pay ${pkg.coins} IP Coins`, site: siteUrl(req) });
+      await db.update(coinOrders).set({ providerResponse: `invoice:${inv.invoiceId} ${inv.invoiceUrl}`, updatedAt: new Date() }).where(eq(coinOrders.id, order.id));
+      await audit(null, { actorId: user.id, actorEmail: user.email, action: "coin_order_crypto_checkout", entityType: "coin_order", entityId: order.id, details: { invoice: inv.invoiceId, coins: pkg.coins } });
+      return json({ order: pubOrder(order), checkoutUrl: inv.invoiceUrl }, 201);
+    } catch (e: any) {
+      await db.update(coinOrders).set({ status: "failed", failureReason: `Checkout could not be created: ${String(e?.message || e).slice(0, 200)}`, updatedAt: new Date() }).where(eq(coinOrders.id, order.id));
+      return error(502, "The crypto payment provider could not start checkout. No payment was taken.");
+    }
   }
 
   // ---- crypto: server-side quote (locks live rate + fees for 2 minutes) ----

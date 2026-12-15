@@ -5,6 +5,7 @@ import { error, json } from "./http.js";
 import { audit } from "./audit.js";
 import { COIN, lockCoinBalance, moveCoins, reverseCoinOrder } from "./coins.js";
 import { cryptoConfig, decimalsOf, formatBase, networkOf, validateTxHash, verifyOnChain } from "./crypto.js";
+import { npConfig, npReady } from "./nowpayments.js";
 import { cxpayConfig, cxpayReady, cxpayWebhookReady } from "./cxpay.js";
 
 const n = (v: unknown) => Number(v ?? 0);
@@ -36,7 +37,7 @@ export async function coinSummary() {
   const pick = (test: boolean) => {
     const rs = orders.filter((o) => o.test === test && settledStatuses.includes(o.status));
     const gross = rs.reduce((a, r) => a + n(r.amt), 0), fees = rs.reduce((a, r) => a + n(r.fee), 0), refunds = rs.reduce((a, r) => a + n(r.ref), 0);
-    return { cardMinor: rs.filter((r) => r.method === "card").reduce((a, r) => a + n(r.amt), 0), bankMinor: rs.filter((r) => r.method === "bank").reduce((a, r) => a + n(r.amt), 0), grossMinor: gross, processingFeesMinor: fees, refundsMinor: refunds, netSettlementMinor: gross - fees - refunds };
+    return { cardMinor: rs.filter((r) => r.method === "card").reduce((a, r) => a + n(r.amt), 0), bankMinor: rs.filter((r) => r.method === "bank").reduce((a, r) => a + n(r.amt), 0), cryptoPayMinor: rs.filter((r) => r.method === "crypto").reduce((a, r) => a + n(r.amt), 0), grossMinor: gross, processingFeesMinor: fees, refundsMinor: refunds, netSettlementMinor: gross - fees - refunds };
   };
   const reds = await db.select({ status: cryptoRedemptions.status, asset: cryptoRedemptions.asset, c: sql<number>`count(*)::int`, units: sql<number>`coalesce(sum(crypto_base_units),0)::bigint`, coins: sql<number>`coalesce(sum(coins),0)::bigint`, fee: sql<number>`coalesce(sum(service_fee_minor),0)::bigint` })
     .from(cryptoRedemptions).groupBy(cryptoRedemptions.status, cryptoRedemptions.asset);
@@ -54,7 +55,7 @@ export async function coinSummary() {
       serviceFeesEarnedMinor: reds.filter((r) => r.status === "completed").reduce((a, r) => a + n(r.fee), 0),
       reserves: await reserves(),
     },
-    config: { cardReady: cxpayReady(), cardWebhook: cxpayWebhookReady(), cardMode: c.production ? "production" : "test", bankReady: false, cryptoMode: cc.mode, fulfillment: cc.fulfillment },
+    config: { cardReady: cxpayReady(), cardWebhook: cxpayWebhookReady(), cardMode: c.production ? "production" : "test", bankReady: false, nowpaymentsReady: npReady(), nowpaymentsMode: npConfig().production ? "production" : "sandbox", cryptoMode: cc.mode, fulfillment: cc.fulfillment },
   };
 }
 
