@@ -1,7 +1,7 @@
 import type { Config, Context } from "@netlify/functions";
 import { adminEmails, sendEmail, templates } from "../../lib/email.js";
 import { and, eq, gte, like, sql } from "drizzle-orm";
-import { db, deposits } from "../../db/index.js";
+import { db, deposits, profiles } from "../../db/index.js";
 import { isEmailVerified, requireUser } from "../../lib/auth.js";
 import { assertSameOrigin, error, isUuid, json, readJson } from "../../lib/http.js";
 import { parseDecimalToMinor, splitDeposit } from "../../lib/money.js";
@@ -65,8 +65,9 @@ export default async (req: Request, context: Context) => {
 
     const currency = bankCurrency();
     const split = splitDeposit(grossMinor); // server-side; client figures are never trusted
+    const [profile] = await db.select({ fullName: profiles.fullName }).from(profiles).where(eq(profiles.userId, user.id));
     for (let attempt = 0; attempt < 5; attempt++) {
-      const reference = newPaymentReference();
+      const reference = newPaymentReference({ name: profile?.fullName || user.name, email: user.email });
       try {
         const [dep] = await db.insert(deposits).values({
           userId: user.id, email: user.email, provider: bankProvider(bank.code), providerOrderId: reference, idempotencyKey, currency, ...split,
