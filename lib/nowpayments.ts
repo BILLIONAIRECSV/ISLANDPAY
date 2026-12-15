@@ -31,10 +31,11 @@ async function npFetch(path: string, init: RequestInit = {}) {
 }
 
 export async function createInvoice(p: { orderId: string; amountMinor: number; description: string; site: string }) {
-  p = { ...p, site: p.site.replace(/^http:\/\/(?!localhost)/, "https://") }; // live callbacks must be HTTPS
+  // IPN must reach an HTTPS endpoint; the netlify.app address always has a valid certificate.
+  const ipnBase = (process.env.NOWPAYMENTS_IPN_BASE_URL || "https://islandpay.netlify.app").replace(/\/$/, "");
   const r = await npFetch("/invoice", { method: "POST", body: JSON.stringify({
     price_amount: Number(minorToDecimal(p.amountMinor)), price_currency: "usd", order_id: p.orderId, order_description: p.description,
-    ipn_callback_url: `${p.site}/api/webhooks/nowpayments`, success_url: `${p.site}/#wallet`, cancel_url: `${p.site}/#wallet`, is_fee_paid_by_user: false,
+    ipn_callback_url: `${ipnBase}/api/webhooks/nowpayments`, success_url: `${p.site}/#wallet`, cancel_url: `${p.site}/#wallet`, is_fee_paid_by_user: false,
   }) });
   if (!r.ok || !r.data?.id || !r.data?.invoice_url) throw new Error(r.data?.message || `NOWPayments HTTP ${r.status}`);
   return { invoiceId: String(r.data.id), invoiceUrl: String(r.data.invoice_url) };
