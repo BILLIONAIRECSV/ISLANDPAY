@@ -21,10 +21,29 @@ const config_ = () => ({
 });
 
 const MARKED_PAID = "customer_marked_paid";
+const CANCELLED = "customer_cancelled";
 
 export default async (req: Request, context: Context) => {
   // --- customer confirms they made the transfer: credits show as "pending approval", admins are emailed ---
   const depositId = context.params?.id;
+  // --- customer cancels a transfer they have not sent yet (only before tapping "Payment completed") ---
+  if (depositId && context.params?.action === "cancel") {
+    if (req.method !== "POST") return error(405, "Method not allowed");
+    const user = await requireUser();
+    if (user instanceof Response) return user;
+    const bad = assertSameOrigin(req);
+    if (bad) return bad;
+    if (!isUuid(depositId)) return error(404, "Not found");
+    const [dep] = await db.select().from(deposits).where(eq(deposits.id, depositId));
+    if (!dep || dep.userId !== user.id || !isBankProvider(dep.provider)) return error(404, "Not found");
+    if (dep.status !== "pending") return error(409, "This bank transfer is no longer waiting for payment.");
+    if (dep.providerStatus === MARKED_PAID) return error(409, "You already told us you made this payment, so it can't be cancelled here. Please contact Island Pay support.");
+    const [updated] = await db.update(deposits).set({ status: "failed", providerStatus: CANCELLED, failureReason: "Cancelled by customer before transfer", updatedAt: new Date() })
+      .where(and(eq(deposits.id, dep.id), eq(deposits.status, "pending"), sql`${deposits.providerStatus} is distinct from ${MARKED_PAID}`)).returning();
+    if (!updated) return error(409, "This bank transfer can no longer be cancelled.");
+    await audit(null, { actorId: user.id, actorEmail: user.email, action: "bank_transfer_cancelled_by_customer", entityType: "deposit", entityId: dep.id, details: { reference: dep.providerOrderId, gross: dep.grossMinor } });
+    return json({ deposit: { id: updated.id, status: updated.status, providerStatus: updated.providerStatus } });
+  }
   if (depositId) {
     if (req.method !== "POST") return error(405, "Method not allowed");
     const user = await requireUser();
@@ -121,4 +140,4 @@ export default async (req: Request, context: Context) => {
   return error(405, "Method not allowed");
 };
 
-export const config: Config = { path: ["/api/bank-payments", "/api/bank-payments/:id/paid"] };
+export const config: Config = { path: ["/api/bank-payments", "/api/bank-payments/:id/paid", "/api/bank-payments/:id/cancel"] };
