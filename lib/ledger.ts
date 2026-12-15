@@ -139,3 +139,46 @@ export async function reverseDepositTx(tx: any, dep: Deposit, status: "refunded"
 export async function runEmails(emails: Array<() => Promise<void>>) {
   for (const send of emails) await send();
 }
+
+/**
+ * Credits a pending local bank transfer once an administrator has checked that the money
+ * arrived in the IslandPay receiving account (no bank API exists to confirm it automatically).
+ * The row is locked and its status checked inside the transaction, so a deposit is credited at most once.
+ */
+export async function confirmBankTransferTx(tx: any, dep: Deposit, p: { bankTxRef: string; amountReceivedMinor: number }, actor: { id: string; email: string }) {
+  const emails: Outcome["emails"] = [];
+  if (dep.status === "succeeded") return { result: "duplicate" as const, deposit: dep, emails };
+  if (dep.status !== "pending") return { result: "not_pending" as const, deposit: dep, emails };
+  if (p.amountReceivedMinor !== dep.grossMinor) return { result: "amount_mismatch" as const, deposit: dep, emails };
+  const now = new Date();
+  const [updated] = await tx.update(deposits).set({
+    status: "succeeded", providerStatus: "transfer_received", settlementStatus: "settled", succeededAt: now, updatedAt: now,
+    failureReason: null, transactionHash: p.bankTxRef,
+  }).where(eq(deposits.id, dep.id)).returning();
+  await tx.insert(customerBalances).values({ userId: dep.userId, currency: dep.currency, availableMinor: dep.customerCreditMinor })
+    .onConflictDoUpdate({ target: [customerBalances.userId, customerBalances.currency], set: { availableMinor: sql`${customerBalances.availableMinor} + ${dep.customerCreditMinor}`, updatedAt: now } });
+  await ensureCompanyRow(tx, dep.currency);
+  await tx.update(companyBalances).set({
+    earnedMinor: sql`${companyBalances.earnedMinor} + ${dep.companyFeeMinor}`,
+    availableMinor: sql`${companyBalances.availableMinor} + ${dep.companyFeeMinor}`, updatedAt: now,
+  }).where(eq(companyBalances.currency, dep.currency));
+  await tx.insert(ledgerEntries).values([
+    { depositId: dep.id, userId: dep.userId, currency: dep.currency, account: "customer_credit", direction: "credit", kind: "deposit", amountMinor: dep.customerCreditMinor, memo: "91.12% customer credit allocation (bank transfer)" },
+    { depositId: dep.id, userId: null, currency: dep.currency, account: "company_revenue", direction: "credit", kind: "deposit", amountMinor: dep.companyFeeMinor, memo: "8.88% Island Pay platform fee (bank transfer)" },
+  ]);
+  await audit(tx, { actorId: actor.id, actorEmail: actor.email, action: "bank_transfer_confirmed", entityType: "deposit", entityId: dep.id, details: { reference: dep.providerOrderId, bankTxRef: p.bankTxRef, gross: dep.grossMinor, fee: dep.companyFeeMinor, credit: dep.customerCreditMinor } });
+  emails.push(() => sendEmail(dep.email, templates.bankConfirmed(updated), "bank_confirmed", dep.id));
+  emails.push(() => sendEmail(adminEmails(), templates.adminDeposit(updated), "admin_deposit", dep.id));
+  return { result: "credited" as const, deposit: updated as Deposit, emails };
+}
+
+/** Marks a pending bank transfer as not received. No credits or fees are recorded. */
+export async function rejectBankTransferTx(tx: any, dep: Deposit, reason: string, actor: { id: string; email: string }) {
+  const emails: Outcome["emails"] = [];
+  if (dep.status !== "pending") return { result: "not_pending" as const, deposit: dep, emails };
+  const [updated] = await tx.update(deposits).set({ status: "failed", providerStatus: "transfer_not_received", failureReason: reason, updatedAt: new Date() })
+    .where(eq(deposits.id, dep.id)).returning();
+  await audit(tx, { actorId: actor.id, actorEmail: actor.email, action: "bank_transfer_rejected", entityType: "deposit", entityId: dep.id, details: { reference: dep.providerOrderId, reason } });
+  emails.push(() => sendEmail(dep.email, templates.depositFailed(updated), "deposit_failed", dep.id));
+  return { result: "rejected" as const, deposit: updated as Deposit, emails };
+}

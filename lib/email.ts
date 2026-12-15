@@ -4,7 +4,11 @@ import { formatMoney } from "./money.js";
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const site = () => (process.env.SITE_URL || process.env.URL || "https://islandpay.netlify.app").replace(/\/$/, "");
-export const adminEmails = () => (process.env.ADMIN_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
+// Island Pay's main inbox: receives every admin alert (new signups, bank transfers to confirm, deposits,
+// failures) and customer replies. ADMIN_EMAIL (comma-separated) can add more addresses.
+export const MAIN_EMAIL = "islandpayonline@gmail.com";
+export const adminEmails = () =>
+  Array.from(new Set([MAIN_EMAIL, ...(process.env.ADMIN_EMAIL || "").split(",")].map((s) => s.trim().toLowerCase()).filter(Boolean)));
 
 type Row = [string, string];
 function layout(title: string, intro: string, rows: Row[] = [], cta?: { label: string; href: string }, footnote?: string) {
@@ -26,7 +30,7 @@ function layout(title: string, intro: string, rows: Row[] = [], cta?: { label: s
 <p style="margin:0;color:#3d5670;font-size:15px;line-height:1.55">${intro}</p>${table}${button}
 ${footnote ? `<p style="margin:20px 0 0;color:#5d7690;font-size:12px;line-height:1.5">${footnote}</p>` : ""}
 </td></tr>
-<tr><td style="background:#f2f7fb;padding:16px 28px;color:#5d7690;font-size:11px;line-height:1.5">Island Pay · Pay · Shop · Book · Enjoy<br>Island Pay will never ask for your password, private keys or recovery phrases by email.</td></tr>
+<tr><td style="background:#f2f7fb;padding:16px 28px;color:#5d7690;font-size:11px;line-height:1.5">Island Pay · Pay · Shop · Book · Enjoy<br>Island Pay will never ask for your password, private keys or recovery phrases by email.<br>Questions? Contact us at <a href="mailto:${MAIN_EMAIL}" style="color:#0a66b2">${MAIN_EMAIL}</a></td></tr>
 </table></td></tr></table></body></html>`;
 }
 
@@ -70,6 +74,22 @@ export const templates = {
     subject: `[Island Pay] Failed transaction ${d.id.slice(0, 8)}`,
     html: layout("Failed transaction", `A deposit by ${esc(d.email)} failed.`, [...depositRows(d), ["Reason", d.failureReason || "—"]], { label: "Open admin dashboard", href: `${site()}/#admin` }),
   }),
+  bankPending: (d: DepositInfo & { bankName: string }) => ({
+    subject: `Bank transfer started: ${formatMoney(d.grossMinor, d.currency)} · reference ${d.providerOrderId}`,
+    html: layout("We're waiting for your bank transfer", `Thanks! Once your ${esc(d.bankName)} transfer with reference <b>${esc(d.providerOrderId)}</b> arrives, your payment will be confirmed within 30 minutes and your IP Coins will be credited to your Island Pay account.`, depositRows(d).filter(([k]) => k !== "Reference"), { label: "View transfer details", href: `${site()}/#receipt/${d.id}` }, "Please include the payment reference in your transfer description so we can match your payment."),
+  }),
+  bankConfirmed: (d: DepositInfo) => ({
+    subject: `IP Coins credited: ${formatMoney(d.customerCreditMinor, d.currency)} · Island Pay receipt`,
+    html: layout("Bank transfer confirmed: IP Coins credited", "We received your bank transfer and your IP Coins have been credited to your Island Pay account. This email is your transaction receipt.", depositRows(d), { label: "View receipt", href: `${site()}/#receipt/${d.id}` }),
+  }),
+  adminSignup: (p: { email: string; name?: string }) => ({
+    subject: `[Island Pay] New customer signup: ${p.email}`,
+    html: layout("New customer signup", "A new customer created an Island Pay account. They must confirm their email address before they can log in or see bank transfer details.", [["Email", p.email], ["Name", p.name || "—"], ["Date (UTC)", when()]], { label: "Open Island Pay", href: `${site()}/#admin` }),
+  }),
+  adminBankPending: (d: DepositInfo & { bankName: string }) => ({
+    subject: `[Island Pay] Bank transfer to confirm: ${formatMoney(d.grossMinor, d.currency)} · ${d.providerOrderId}`,
+    html: layout("New bank transfer to confirm", `Customer ${esc(d.email)} started a ${esc(d.bankName)} transfer. Customers were told it will be confirmed within 30 minutes. Check the Aruba Bank receiving account for this reference and amount, then confirm it in Admin → Deposits.`, depositRows(d), { label: "Open admin deposits", href: `${site()}/#admin` }, "Only confirm after the money is visible in the receiving account. Confirming credits the customer's IP Coins immediately."),
+  }),
   adminSuspicious: (p: { reason: string; details: Row[] }) => ({
     subject: "[Island Pay] Suspicious transaction alert",
     html: layout("Suspicious transaction alert", esc(p.reason), p.details, { label: "Review now", href: `${site()}/#admin` }, "No funds were credited automatically for mismatched or unverified events."),
@@ -91,7 +111,7 @@ export async function sendEmail(to: string | string[], tpl: { subject: string; h
     try {
       if (process.env.RESEND_API_KEY && process.env.EMAIL_FROM) {
         const resend = new Resend(process.env.RESEND_API_KEY);
-        const r = await resend.emails.send({ from: process.env.EMAIL_FROM, to: recipient, subject: tpl.subject, html: tpl.html });
+        const r = await resend.emails.send({ from: process.env.EMAIL_FROM, to: recipient, replyTo: MAIN_EMAIL, subject: tpl.subject, html: tpl.html });
         if (r.error) { status = "failed"; err = r.error.message; } else { status = "sent"; providerId = r.data?.id ?? null; }
       } else {
         err = "Resend is not configured (RESEND_API_KEY / EMAIL_FROM)";
