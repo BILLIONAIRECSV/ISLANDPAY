@@ -1,7 +1,7 @@
 import type { Config, Context } from "@netlify/functions";
 import { and, desc, eq, like, sql } from "drizzle-orm";
 import {
-  db, deposits, companyBalances, customerBalances, ledgerEntries, withdrawals, payoutDestinations, auditLog, emailEvents, webhookEvents,
+  db, deposits, customerWallets, profiles, companyBalances, customerBalances, ledgerEntries, withdrawals, payoutDestinations, auditLog, emailEvents, webhookEvents,
 } from "../../db/index.js";
 import { requireAdmin, type AuthUser } from "../../lib/auth.js";
 import { assertSameOrigin, error, isUuid, json, readJson } from "../../lib/http.js";
@@ -9,6 +9,7 @@ import { audit } from "../../lib/audit.js";
 import { depositCurrency, parseDecimalToMinor } from "../../lib/money.js";
 import { adminEmails, sendEmail, templates } from "../../lib/email.js";
 import { applyProviderOrder, confirmBankTransferTx, rejectBankTransferTx, reverseDepositTx, runEmails } from "../../lib/ledger.js";
+import { NETWORK_NAMES } from "../../lib/crypto-wallets.js";
 import { isBankProvider } from "../../lib/banks.js";
 import { cryptoCheckoutReady, cryptoWebhookReady, nowpaymentsConfig, PROVIDER, refreshInvoice } from "../../lib/nowpayments.js";
 
@@ -304,6 +305,18 @@ export default async (req: Request, context: Context) => {
       }
       if (isUuid(id) && action && req.method === "POST") return withdrawalAction(admin, id!, action, body);
       return error(405, "Method not allowed");
+    }
+
+    case "wallets": {
+      // Customer crypto wallet address book (read-only for admins; only owners can change their wallets).
+      if (req.method !== "GET") return error(405, "Method not allowed");
+      const rows = await db.select({
+        id: customerWallets.id, userId: customerWallets.userId, asset: customerWallets.asset, network: customerWallets.network,
+        address: customerWallets.address, memo: customerWallets.memo, createdAt: customerWallets.createdAt, updatedAt: customerWallets.updatedAt,
+        email: profiles.email, fullName: profiles.fullName, phone: profiles.phone, country: profiles.country, joinedAt: profiles.createdAt,
+      }).from(customerWallets).leftJoin(profiles, eq(profiles.userId, customerWallets.userId))
+        .orderBy(desc(customerWallets.updatedAt)).limit(5000);
+      return json({ wallets: rows.map((r) => ({ ...r, networkName: NETWORK_NAMES[r.network] ?? r.network })) });
     }
 
     case "ledger":

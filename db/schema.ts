@@ -165,3 +165,19 @@ export const emailEvents = pgTable("email_events", {
   error: text("error"),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
+
+// Customer-owned public receiving wallet addresses (address book only; no keys, no transactions).
+export const customerWallets = pgTable("customer_wallets", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: text("user_id").notNull(),
+  asset: text("asset").notNull(), // USDT | BTC | ETH | USDC | BNB | SOL | XRP | LTC | DOGE | TRX
+  network: text("network").notNull(), // e.g. TRC20 | ERC20 | BEP20 | BTC
+  address: text("address").notNull(),
+  memo: text("memo"), // destination tag (XRP) when the receiving exchange requires one
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [
+  index("customer_wallets_user_idx").on(t.userId),
+  index("customer_wallets_asset_idx").on(t.asset),
+  uniqueIndex("customer_wallets_unique_uq").on(t.userId, t.asset, t.network, t.address),
+]);
