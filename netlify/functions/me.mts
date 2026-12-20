@@ -37,7 +37,17 @@ export default async (req: Request) => {
     .groupBy(deposits.currency);
   const currency = depositCurrency();
   const main = balances.find((b) => b.currency === currency)?.availableMinor ?? 0;
+  // Account balance per currency: spendable credits plus locked coins (bank transfers the customer
+  // marked as paid). Locked coins count towards the account balance but can't be used until an admin
+  // confirms the money arrived; they are never written to customer_balances or the ledger before that.
+  const currencies = [...new Set([currency, ...balances.map((b) => b.currency), ...pending.map((p) => p.currency)])];
+  const accounts = currencies.map((c) => {
+    const availableMinor = Number(balances.find((b) => b.currency === c)?.availableMinor ?? 0);
+    const lockedMinor = Number(pending.find((p) => p.currency === c)?.amountMinor ?? 0);
+    return { currency: c, availableMinor, lockedMinor, totalMinor: availableMinor + lockedMinor };
+  });
   return json({
+    accounts,
     user: { id: user.id, email: user.email, isAdmin: user.isAdmin },
     profile: { fullName: profile?.fullName ?? null, phone: profile?.phone ?? null, country: profile?.country ?? null, createdAt: profile?.createdAt },
     balance: { currency, availableMinor: main },

@@ -68,7 +68,7 @@ export default async (req: Request, context: Context) => {
     await audit(null, { actorId: user.id, actorEmail: user.email, action: "bank_transfer_marked_paid", entityType: "deposit", entityId: dep.id, details: { reference: dep.providerOrderId, gross: dep.grossMinor, credit: dep.customerCreditMinor } });
     const bank = bankFromProvider(dep.provider);
     context.waitUntil(sendEmail(adminEmails(), templates.adminBankMarkedPaid({ ...updated, bankName: bank?.name || "Bank" }), "admin_bank_marked_paid", dep.id));
-    return json({ deposit: { id: updated.id, status: updated.status, providerStatus: updated.providerStatus } });
+    return json({ deposit: { id: updated.id, status: updated.status, providerStatus: updated.providerStatus, customerCreditMinor: updated.customerCreditMinor, currency: updated.currency } });
   }
 
   // --- public: bank list + quote (fee recalculated again on create) ---
