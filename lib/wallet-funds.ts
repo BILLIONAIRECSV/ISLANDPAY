@@ -15,6 +15,20 @@ import { isUuid } from "./http.js";
 
 export const maxFundsMinor = () => Number(process.env.MAX_ADMIN_FUNDS_MINOR || 100_000_000); // $1,000,000.00
 
+/** The IP Coin ledger fund admins send from: 400,000,000 IP Coins (amounts are in minor units, 2 decimals). */
+export const LEDGER_FUND_TOTAL_MINOR = 40_000_000_000;
+
+/** Total already sent from the ledger fund (every admin credit to a customer). */
+async function ledgerFundSentMinor(q: Pick<typeof db, "select"> = db) {
+  const [r] = await q.select({ n: sql<string>`coalesce(sum(${walletFundTransfers.amountMinor}), 0)` }).from(walletFundTransfers);
+  return Number(r?.n ?? 0);
+}
+
+export async function ledgerFund() {
+  const sentMinor = await ledgerFundSentMinor();
+  return { totalMinor: LEDGER_FUND_TOTAL_MINOR, sentMinor, remainingMinor: Math.max(0, LEDGER_FUND_TOTAL_MINOR - sentMinor) };
+}
+
 /** Customers who have saved at least one crypto wallet, with their wallets and balance. */
 export async function fundsOverview() {
   const currency = depositCurrency();
@@ -40,7 +54,7 @@ export async function fundsOverview() {
   }).filter((c) => c.email).sort((a, b) => a.email.localeCompare(b.email));
 
   return {
-    currency, maxMinor: maxFundsMinor(), customers: list, transfers,
+    currency, maxMinor: maxFundsMinor(), customers: list, transfers, ledgerFund: await ledgerFund(),
     deliveryConfigured: Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM),
   };
 }
@@ -78,6 +92,12 @@ export async function sendFunds(admin: AuthUser, input: Record<string, any>, wai
   const name = p?.fullName || c?.name || null;
 
   const out = await db.transaction(async (tx) => {
+    // One send at a time, so two admins can never overdraw the ledger fund together.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('island_pay_ledger_fund'))`);
+    const [dup] = await tx.select({ id: walletFundTransfers.id }).from(walletFundTransfers).where(eq(walletFundTransfers.idempotencyKey, key));
+    if (dup) return null;
+    const remaining = LEDGER_FUND_TOTAL_MINOR - (await ledgerFundSentMinor(tx));
+    if (amountMinor > remaining) return { overdraw: Math.max(0, remaining) } as const;
     const [row] = await tx.insert(walletFundTransfers).values({
       idempotencyKey: key, userId, recipient: email, customerName: name, currency, amountMinor,
       walletId: wallet.id, walletAsset: wallet.asset, walletNetwork: wallet.network, walletAddress: wallet.address, walletMemo: wallet.memo,
@@ -97,6 +117,9 @@ export async function sendFunds(admin: AuthUser, input: Record<string, any>, wai
     });
     return row;
   });
+  if (out && "overdraw" in out) {
+    return fail(422, `The ledger fund only has ${(out.overdraw / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })} IP Coins left.`);
+  }
   if (!out) {
     const [again] = await db.select().from(walletFundTransfers).where(eq(walletFundTransfers.idempotencyKey, key));
     return { status: 200, body: { transfer: again, duplicate: true } };
@@ -108,7 +131,7 @@ export async function sendFunds(admin: AuthUser, input: Record<string, any>, wai
     reason: `IP Coins were added to a customer's account by ${admin.email}.`,
     details: [["Customer", email], ["Amount", formatMoney(amountMinor, currency)], ["Wallet", `${wallet.asset} · ${wallet.network} · ${wallet.address}`], ["Transfer", out.id]],
   }), "admin_funds_sent", out.id));
-  return { status: 201, body: { transfer } };
+  return { status: 201, body: { transfer, ledgerFund: await ledgerFund() } };
 }
 
 async function emailCustomer(t: typeof walletFundTransfers.$inferSelect) {
