@@ -138,3 +138,17 @@ export async function sendEmail(to: string | string[], tpl: { subject: string; h
     }
   }
 }
+
+/**
+ * Admin-composed message to one customer. The body is plain text written by the admin; it is
+ * HTML-escaped here, blank lines become paragraphs and lines wrapped in **double asterisks** are bold.
+ */
+export function adminMessageEmail(subject: string, body: string) {
+  const inline = (s: string) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+  const paras = body.trim().split(/\n\s*\n/).map((p) => `<p style="margin:0 0 14px;color:#3d5670;font-size:15px;line-height:1.6">${inline(p.trim())}</p>`).join("");
+  const html = layout(subject, "", [], undefined).replace(
+    '<p style="margin:0;color:#3d5670;font-size:15px;line-height:1.55"></p>',
+    paras,
+  );
+  return { subject, html, text: body.replace(/\*\*(.+?)\*\*/g, "$1") };
+}
