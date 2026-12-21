@@ -35,7 +35,7 @@ body{margin:0;background:linear-gradient(180deg,#06223d,#0a66b2 60%,#19c3d6);min
 h2{font-size:17px;margin:20px 16px 8px}.pad{padding:0 16px}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:18px;padding:16px;margin:0 16px 12px}
 label{font-size:12px;font-weight:700;color:var(--mut);display:block;margin-top:10px}
-input,select{width:100%;padding:13px;border:1px solid var(--bd);border-radius:12px;font:inherit;background:var(--card);color:var(--tx);margin-top:5px}
+input,select,textarea{width:100%;padding:13px;border:1px solid var(--bd);border-radius:12px;font:inherit;background:var(--card);color:var(--tx);margin-top:5px}
 .btn{width:100%;border:0;border-radius:14px;padding:15px;font-weight:800;font-size:16px;color:#fff;background:linear-gradient(135deg,var(--ocean),var(--tq));cursor:pointer;margin-top:14px;font-family:inherit}.btn[disabled]{opacity:.5;cursor:not-allowed}.btn.gold{background:linear-gradient(135deg,#f5b82e,#e89a10);color:#3a2600}
 .seg{display:flex;background:var(--bg);border-radius:12px;padding:4px;gap:4px}.seg button{flex:1;border:0;background:none;padding:10px;border-radius:9px;font-weight:700;color:var(--mut);cursor:pointer;font-family:inherit}.seg button.on{background:var(--card);color:var(--ocean);box-shadow:0 2px 8px rgba(6,34,61,.1)}
 .row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--bd)}.row:last-child{border:0}
@@ -103,7 +103,7 @@ nav a{flex:1;text-align:center;font-size:11px;font-weight:700;color:var(--mut);p
 .clrall{border:0;background:none;color:var(--ocean);font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;padding:4px 0}.clrall:hover{text-decoration:underline}
 .btn.sm{width:auto;padding:8px 12px;font-size:12px;margin:4px 6px 0 0;border-radius:10px}
 .pill{display:inline-block;font-size:11px;font-weight:800;border-radius:10px;padding:3px 9px;text-transform:uppercase;letter-spacing:.3px;background:#e8eef4;color:#4a6178}
-.pill.succeeded,.pill.paid,.pill.sent,.pill.yes{background:#e3f6ee;color:#0b6a4a}.pill.pending,.pill.created,.pill.requested,.pill.approved,.pill.processing,.pill.skipped{background:#fff3d1;color:#8a5a00}
+.pill.succeeded,.pill.paid,.pill.sent,.pill.yes{background:#e3f6ee;color:#0b6a4a}.pill.pending,.pill.created,.pill.requested,.pill.approved,.pill.processing,.pill.skipped,.pill.sending{background:#fff3d1;color:#8a5a00}
 .acc2{margin-top:14px;padding-top:12px;border-top:1px solid rgba(0,0,0,.08)}
 .pendbox{display:flex;flex-direction:column;gap:4px;margin-top:12px;padding:10px 12px;border-radius:12px;background:#fff8e6;border:1px solid #f3d98a;color:#5a3d00;font-size:14px}.pendbox .mut{font-size:12px}
 .paidbox{margin-top:16px;padding:14px;border-radius:14px;background:#f2fbf6;border:1px dashed #6cc79a}
@@ -113,6 +113,7 @@ nav a{flex:1;text-align:center;font-size:11px;font-weight:700;color:var(--mut);p
 .tabs{display:flex;gap:6px;overflow-x:auto;margin:14px 16px 10px;padding-bottom:4px}.tabs button{flex:none;border:1px solid var(--bd);background:var(--card);color:var(--mut);border-radius:20px;padding:8px 14px;font-weight:700;cursor:pointer;font-family:inherit}.tabs button.on{background:var(--ocean);border-color:var(--ocean);color:#fff}
 .tbl{width:100%;border-collapse:collapse;font-size:13px}.tbl th{text-align:left;color:var(--mut);font-size:11px;text-transform:uppercase;padding:8px 6px;border-bottom:1px solid var(--bd)}.tbl td{padding:9px 6px;border-bottom:1px solid var(--bd);vertical-align:top}
 .scroll{overflow-x:auto}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+textarea{resize:vertical;line-height:1.5;min-height:180px}
 .chk{display:flex;gap:10px;align-items:flex-start;margin-top:12px;font-size:13px;font-weight:600;color:var(--tx)}.chk input{width:auto;margin:2px 0 0}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.clk{cursor:pointer}
 @media(max-width:420px){.two{grid-template-columns:1fr}.presets{grid-template-columns:repeat(2,1fr)}.acts{grid-template-columns:repeat(2,1fr)}}

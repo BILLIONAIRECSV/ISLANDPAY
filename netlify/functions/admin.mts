@@ -11,6 +11,7 @@ import { adminEmails, sendEmail, templates } from "../../lib/email.js";
 import { applyProviderOrder, confirmBankTransferTx, rejectBankTransferTx, reverseDepositTx, runEmails } from "../../lib/ledger.js";
 import { NETWORK_NAMES } from "../../lib/crypto-wallets.js";
 import { isBankProvider } from "../../lib/banks.js";
+import { EMAIL_TEMPLATES, NAME_TOKEN, emailHistory, listCustomers, sendCustomerEmail } from "../../lib/customer-emails.js";
 import { cryptoCheckoutReady, cryptoWebhookReady, nowpaymentsConfig, PROVIDER, refreshInvoice } from "../../lib/nowpayments.js";
 
 const destLabel = (d: typeof payoutDestinations.$inferSelect) =>
@@ -317,6 +318,22 @@ export default async (req: Request, context: Context) => {
       }).from(customerWallets).leftJoin(profiles, eq(profiles.userId, customerWallets.userId))
         .orderBy(desc(customerWallets.updatedAt)).limit(5000);
       return json({ wallets: rows.map((r) => ({ ...r, networkName: NETWORK_NAMES[r.network] ?? r.network })) });
+    }
+
+    case "customer-emails": {
+      // Admin-approved notification emails to one customer at a time. Never moves funds or changes payments.
+      if (req.method === "GET") {
+        const [{ customers, source }, history] = await Promise.all([listCustomers(), emailHistory()]);
+        return json({
+          customers, source, history, templates: EMAIL_TEMPLATES, nameToken: NAME_TOKEN,
+          deliveryConfigured: Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM),
+        });
+      }
+      if (req.method === "POST" && !id) {
+        const out = await sendCustomerEmail(admin, body);
+        return json(out.body, out.status);
+      }
+      return error(405, "Method not allowed");
     }
 
     case "ledger":

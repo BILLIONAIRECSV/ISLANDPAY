@@ -116,7 +116,7 @@ account:()=>{if(S.recovery)return hdr()+`<div class="bal"><b>Set a new password<
   <div class="card" style="margin-top:12px"><b>◈ My Crypto Wallets</b><p class="mut">Save and manage your public receiving addresses for USDT, BTC, ETH and more.</p><button class="btn ghost" onclick="A.go('wallets')">Manage my crypto wallets</button></div>
    <div class="pad"><button class="btn bad" onclick="A.logout()">Log out</button></div>`},
 admin:()=>{if(!S.user)return hdr()+needLogin('Administrator');if(!S.me)return hdr()+'<div class="bal"><span class="spin dk"></span>Loading…</div>';if(!isAdmin())return hdr()+'<div class="bal"><b>Administrator access required</b><p class="mut">This area is restricted to authorized Island Pay administrators.</p></div>';
-  const T=[['summary','Revenue'],['withdrawals','Withdrawals'],['destinations','Payout destinations'],['deposits','Deposits'],['ledger','Ledger'],['audit','Audit log'],['emails','Emails'],['wallets','Customer Crypto Wallets']];
+  const T=[['summary','Revenue'],['withdrawals','Withdrawals'],['destinations','Payout destinations'],['deposits','Deposits'],['ledger','Ledger'],['audit','Audit log'],['emails','Emails'],['wallets','Customer Crypto Wallets'],['custemails','Customer Email Notifications']];
   return hdr()+`<div class="bal"><b>Island Pay administration</b><p class="mut">All figures come from the live ledger database.</p></div><div class="tabs">${T.map(t=>`<button class="${S.admTab===t[0]?'on':''}" onclick="A.admTab('${t[0]}')">${t[1]}</button>`).join('')}</div>${ADM[S.admTab]()}`}
 };
 function reviewHtml(){const q=S.quote;if(S.quoteErr)return`<div class="card"><div class="err" style="margin:0">${esc(S.quoteErr)}</div></div>`;if(!q)return'';
@@ -209,8 +209,8 @@ account:async()=>{if(S.user)await loadMe()},
 receipt:async p=>{if(!S.user||!p[0])return;S.receipt=await api('/api/deposits/'+encodeURIComponent(p[0]));pollReceipt(p[0])},
 admin:async()=>{if(!S.me)await loadMe();if(isAdmin())await loadAdm()},
 };
-async function loadAdm(){const t=S.admTab;const need={summary:['summary'],withdrawals:['summary','destinations','withdrawals'],destinations:['destinations'],deposits:['deposits'],ledger:['ledger'],audit:['audit'],emails:['emails'],wallets:['wallets']}[t];
-  await Promise.all(need.map(async k=>{const d=await api('/api/admin/'+k);S.adm[k]=k==='summary'?d:(d[k]||d.entries||d.wallets)}))}
+async function loadAdm(){const t=S.admTab;const need={summary:['summary'],withdrawals:['summary','destinations','withdrawals'],destinations:['destinations'],deposits:['deposits'],ledger:['ledger'],audit:['audit'],emails:['emails'],wallets:['wallets'],custemails:['customer-emails']}[t];
+  await Promise.all(need.map(async k=>{const d=await api('/api/admin/'+k);S.adm[k]=(k==='summary'||k==='customer-emails')?d:(d[k]||d.entries||d.wallets)}))}
 let pollN=0,pollId=null;
 async function pollReceipt(id){if(pollId===id)return;pollId=id;pollN=0;
   const tick=async()=>{if(cur().v!=='receipt'||cur().p[0]!==id){pollId=null;return}const d=S.receipt?.deposit;if(!d||!['created','pending'].includes(d.status)||pollN++>(d.bankTransfer?240:20)){pollId=null;return}
@@ -267,7 +267,7 @@ const A=window.A={go,
  async forgot(e){e.preventDefault();const f=e.target;busy(f,true);try{await ID.requestPasswordRecovery(f.email.value.trim());showOk(f,'If an account exists for that email, a password reset link is on its way.')}catch(err){showErr(f,authMsg(err))}finally{busy(f,false)}},
  async setPassword(e,recovery){e.preventDefault();const f=e.target;if(f.pw.value!==f.pw2.value)return showErr(f,'Passwords do not match.');busy(f,true);try{await ID.updateUser({password:f.pw.value});f.reset();if(recovery){S.recovery=false;S.user=await ID.getUser();await loadMe();toast('Password updated','ok');go('home')}else showOk(f,'Password updated.')}catch(err){showErr(f,authMsg(err))}finally{busy(f,false)}},
  async saveProfile(e){e.preventDefault();const f=e.target;busy(f,true);try{S.me=await api('/api/me',{method:'PATCH',body:{fullName:f.fullName.value,phone:f.phone.value,country:f.country.value}});showOk(f,'Details saved.')}catch(err){showErr(f,err.message)}finally{busy(f,false)}},
- async logout(){try{await ID.logout()}catch{}Object.assign(S,{user:null,me:null,deps:null,receipt:null,adm:{},wallets:null,wEditId:null,admWUser:null});toast('You have been logged out');go('home')},
+ async logout(){try{await ID.logout()}catch{}Object.assign(S,{user:null,me:null,deps:null,receipt:null,adm:{},wallets:null,wEditId:null,admWUser:null,ce:null});toast('You have been logged out');go('home')},
  async admTab(t){S.admTab=t;S.wdReview=null;render();try{await loadAdm()}catch(e){toast(e.message,'bad')}render()},
  destType(t){S.destType=t;render()},
  async destAdd(e){e.preventDefault();const f=e.target;const body={type:S.destType};for(const el of f.elements)if(el.name)body[el.name]=el.value;busy(f,true);try{await api('/api/admin/destinations',{method:'POST',body});toast('Destination saved — verify it next','ok');await loadAdm();render()}catch(err){showErr(f,err.message)}finally{busy(f,false)}},
@@ -292,6 +292,65 @@ const A=window.A={go,
  async depReverse(id){const reason=prompt('Reason for refund / reversal (e.g. chargeback reference):');if(!reason)return;const refunded=confirm('Press OK if this is a REFUND, or Cancel for a REVERSAL / chargeback.');if(!confirm('This removes the customer credits and the 8.88% company revenue for this deposit and records reversal entries. Continue?'))return;
   try{await api(`/api/admin/deposits/${id}/reverse`,{method:'POST',body:{reason,kind:refunded?'refunded':'reversed',confirm:true}});toast('Reversal recorded','ok');await loadAdm();render()}catch(e){toast(e.message,'bad')}},
 };
+
+// ---------- admin: customer email notifications ----------
+// Admin-approved notification emails, one customer at a time. Sent from the server; no keys in the browser.
+// Sending never transfers USDT, changes balances or completes a payment.
+const CE_DEFAULT_NAME='Valued Customer';
+const ceName=c=>(c&&c.name&&c.name.trim())||CE_DEFAULT_NAME;
+const ceState=()=>S.ce||(S.ce={userId:'',tpl:'wallet_confirmation',subject:'',body:'',q:'',filled:'',review:false,key:null,sending:false,err:'',ok:''});
+const ceData=()=>S.adm['customer-emails'];
+const ceCustomer=()=>{const d=ceData(),s=ceState();return d&&d.customers.find(c=>c.userId===s.userId)};
+function ceApplyTpl(id){const d=ceData(),s=ceState(),t=d&&d.templates.find(x=>x.id===id);if(!t)return;const n=ceName(ceCustomer());s.tpl=id;s.subject=t.subject.split(d.nameToken).join(n);s.body=t.body.split(d.nameToken).join(n);s.filled=n}
+const ceLines=b=>esc(b).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').split(/\n\s*\n/).map(p=>`<p style="margin:0 0 12px">${p.replace(/\n/g,'<br>')}</p>`).join('');
+ADM.custemails=()=>{const d=ceData();if(!d)return loading;const s=ceState();if(!s.subject&&!s.body&&s.tpl)ceApplyTpl(s.tpl);
+  const c=ceCustomer(),q=s.q.toLowerCase();const list=d.customers.filter(x=>!q||[x.name,x.email].some(v=>String(v||'').toLowerCase().includes(q)));
+  const hist=d.history,mine=c?hist.filter(h=>h.userId===c.userId):[];
+  const sentN=hist.filter(h=>h.status==='sent').length,failN=hist.filter(h=>h.status==='failed').length;
+  const top=`<div class="grid">${tile('Registered customers',d.customers.length)+tile('Emails sent',sentN)+tile('Failed attempts',failN)}</div>
+  ${d.deliveryConfigured?'':'<div class="note">Email delivery is not configured on the server. Sends will be recorded as failed until it is set up.</div>'}
+  <div class="note green">Notification only: sending an email never transfers USDT, changes a balance or marks a payment as completed.</div>`;
+  let main;
+  if(s.review&&c){main=`<div class="card"><b>Confirm before sending</b><p class="mut">Check the recipient and message. One email goes to this customer's registered address only.</p>
+    <div class="row"><span>Customer</span><b>${esc(ceName(c))}</b></div><div class="row"><span>Registered email</span><b>${esc(c.email)}</b></div><div class="row"><span>Subject</span><b>${esc(s.subject)}</b></div>
+    <div class="card" style="margin:12px 0 0;box-shadow:none;border:1px solid var(--bd)">${ceLines(s.body)}</div>
+    <div class="err">${esc(s.err)}</div>
+    <button class="btn" id="cesend" onclick="A.ceSend()" ${s.sending?'disabled':''}>${s.sending?'<span class="spin"></span>Sending…':'Confirm &amp; send email'}</button>
+    <button class="btn ghost" onclick="A.ceBack()" ${s.sending?'disabled':''}>Back to edit</button></div>`}
+  else{main=`<div class="card"><b>1 · Choose a customer</b><div class="two"><div><label>Search customers</label><input id="ceq" placeholder="Name or email" value="${esc(s.q)}" oninput="A.ceQ(this.value)"></div>
+    <div><label>Customer (${list.length})</label><select onchange="A.ceUser(this.value)"><option value="">Select a customer…</option>${list.map(x=>`<option value="${esc(x.userId)}" ${x.userId===s.userId?'selected':''}>${esc(x.name||'(no name)')} — ${esc(x.email)}</option>`).join('')}${c&&!list.includes(c)?`<option value="${esc(c.userId)}" selected>${esc(c.name||'(no name)')} — ${esc(c.email)}</option>`:''}</select></div></div>
+    ${c?`<div class="row"><span>Customer name</span><b>${esc(c.name||'— (greeted as “'+CE_DEFAULT_NAME+'”)')}</b></div><div class="row"><span>Registered email</span><b>${esc(c.email)}</b></div><div class="row"><span>Email verified</span>${pill(c.confirmed?'yes':'no')}</div><div class="row"><span>Saved crypto wallets</span><span>${c.wallets}</span></div><div class="row"><span>Customer since</span><span>${dt(c.joinedAt)}</span></div><div class="row"><span>Last email from admin</span><span>${mine[0]?`${pill(mine[0].status)} ${dt(mine[0].completedAt||mine[0].createdAt)}`:'None yet'}</span></div>${c.confirmed?'':'<div class="note">This customer has not verified their email address yet, so the message may not reach them.</div>'}`:'<p class="mut">Select a registered customer to see their name and email address.</p>'}</div>
+    <div class="card"><b>2 · Write the email</b><label>Template</label><select onchange="A.ceTpl(this.value)">${d.templates.map(t=>`<option value="${t.id}" ${t.id===s.tpl?'selected':''}>${esc(t.label)}</option>`).join('')}</select>
+    <label>Subject</label><input id="cesubj" maxlength="200" value="${esc(s.subject)}" oninput="A.ceField('subject',this.value)">
+    <label>Message</label><textarea id="cebody" rows="16" maxlength="10000" oninput="A.ceField('body',this.value)">${esc(s.body)}</textarea>
+    <p class="mut" style="font-size:12px">The customer's name is filled in automatically when you pick a customer or template. Leave a blank line between paragraphs; wrap text in **double asterisks** for bold. Choosing a template replaces your edits.</p>
+    <div class="okbox">${esc(s.ok)}</div><div class="err">${esc(s.err)}</div>
+    <button class="btn" onclick="A.ceReview()" ${c?'':'disabled'}>Send Email</button></div>`}
+  const rows=(c&&!s.review?mine:hist).map(h=>`<tr><td>${dt(h.createdAt)}</td><td>${esc(h.customerName||'—')}</td><td>${esc(h.recipient)}</td><td>${esc(h.subject)}</td><td>${pill(h.status)}</td><td>${h.status==='sent'?dt(h.completedAt):h.status==='failed'?`<span class="mut">${esc(h.error||'')}</span>`:'—'}</td><td class="mut">${esc(h.sentByEmail)}</td></tr>`);
+  return top+main+`<div class="card" style="margin-bottom:0"><b>${c&&!s.review?`Email history for ${esc(ceName(c))}`:'Admin email history'}</b> <button class="btn sm ghost" onclick="A.ceReload()">Refresh</button></div>`+tbl(['Date','Customer','Email','Subject','Status','Delivered / error','Sent by'],rows)};
+Object.assign(A,{
+ ceQ(v){ceState().q=v;render();const i=$('ceq');if(i){i.focus();i.setSelectionRange(v.length,v.length)}},
+ ceUser(id){const s=ceState(),old=s.filled;s.userId=id;s.err='';s.ok='';const n=ceName(ceCustomer());
+  if(old&&old!==n){s.subject=s.subject.split(old).join(n);s.body=s.body.split(old).join(n)}s.filled=n;render()},
+ ceTpl(id){if((ceState().body||ceState().subject)&&!confirm('Replace the current subject and message with this template?')){render();return}ceApplyTpl(id);render()},
+ ceField(k,v){ceState()[k]=v},
+ ceReview(){const s=ceState();s.err='';s.ok='';if(!ceCustomer()){s.err='Choose a customer first.';return render()}
+  if(!s.subject.trim()){s.err='Enter an email subject.';return render()}if(s.body.trim().length<10){s.err='Enter the email message.';return render()}
+  s.review=true;s.key=uuid();render();window.scrollTo(0,0)},
+ ceBack(){const s=ceState();s.review=false;s.err='';s.key=null;render()},
+ async ceReload(){try{await loadAdm()}catch(e){toast(e.message,'bad')}render()},
+ async ceSend(allowDuplicate=false){const s=ceState(),c=ceCustomer();if(!c||s.sending)return;
+  if(!allowDuplicate&&!confirm(`Send this email to ${ceName(c)} at ${c.email}?\n\nThis only sends a notification. It does not transfer USDT or complete any payment.`))return;
+  s.sending=true;s.err='';render();
+  try{const r=await api('/api/admin/customer-emails',{method:'POST',body:{userId:c.userId,template:s.tpl,subject:s.subject,body:s.body,idempotencyKey:s.key,confirm:true,allowDuplicate}});
+   s.sending=false;s.review=false;s.key=null;s.ok=r.duplicate?`This email was already submitted (status: ${r.email.status}). It was not sent again.`:`Email sent to ${c.email} at ${dt(r.email.completedAt)}.`;
+   toast(r.duplicate?'Already submitted — not sent again':'Email sent','ok');await loadAdm().catch(()=>{});render()}
+  catch(e){s.sending=false;
+   if(!e.status){s.err='Network problem: we could not confirm whether the email was sent. Press the button again to retry safely — it will not be sent twice.';return render()}
+   s.key=uuid();
+   if(e.status===409&&e.data?.code==='duplicate'){render();if(confirm(`${e.message}\n\nSend the same email again anyway?`))return A.ceSend(true);s.err='Not sent: this exact email was already sent to this customer.';return render()}
+   s.err=e.message;if(e.status===502){s.review=false;toast('Email delivery failed','bad')}await loadAdm().catch(()=>{});render()}},
+});
 
 // ---------- boot ----------
 (async()=>{

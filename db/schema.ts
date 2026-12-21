@@ -181,3 +181,28 @@ export const customerWallets = pgTable("customer_wallets", {
   index("customer_wallets_asset_idx").on(t.asset),
   uniqueIndex("customer_wallets_unique_uq").on(t.userId, t.asset, t.network, t.address),
 ]);
+
+// Admin-composed emails to one customer at a time (Admin → Customer Email Notifications).
+// Notification only: sending one never moves funds, changes balances or completes a payment.
+export const customerEmails = pgTable("customer_emails", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  idempotencyKey: text("idempotency_key").notNull(),
+  userId: text("user_id").notNull(),
+  recipient: text("recipient").notNull(),
+  customerName: text("customer_name"),
+  template: text("template").notNull(), // wallet_confirmation | custom
+  subject: text("subject").notNull(),
+  body: text("body").notNull(),
+  contentHash: text("content_hash").notNull(),
+  status: text("status").notNull().default("sending"), // sending | sent | failed
+  providerId: text("provider_id"),
+  error: text("error"),
+  sentById: text("sent_by_id").notNull(),
+  sentByEmail: text("sent_by_email").notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  completedAt: ts("completed_at"),
+}, (t) => [
+  uniqueIndex("customer_emails_idempotency_uq").on(t.idempotencyKey),
+  index("customer_emails_user_idx").on(t.userId, t.createdAt),
+  index("customer_emails_created_idx").on(t.createdAt),
+]);
