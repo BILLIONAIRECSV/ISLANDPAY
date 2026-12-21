@@ -119,6 +119,25 @@ export const templates = {
       "If you did not expect these funds or the wallet address above is not yours, reply to this email before using them.",
     ),
   }),
+  fundsDelivered: (p: { name?: string | null; amountMinor: number; currency: string; asset: string; network: string; address: string; memo?: string | null; txHash?: string | null; id: string; date: Date | string; balanceMinor: number }) => ({
+    subject: `Funds delivered to your wallet: ${formatMoney(p.amountMinor, p.currency)} · Island Pay`,
+    html: layout(
+      "Funds delivered to your crypto wallet",
+      `${p.name ? "Dear " + esc(p.name) + ", " : ""}the funds for <b>${esc(formatMoney(p.amountMinor, p.currency))}</b> in IP Coins have been delivered to your registered crypto wallet address shown below. Because you now hold these funds in your external wallet, the same amount of IP Coins has been deducted from your Island Pay account balance.`,
+      [
+        ["IP Coins deducted", `${formatMoney(p.amountMinor, p.currency)} IP Coins`],
+        ["Wallet", `${p.asset} · ${p.network}`],
+        ["Wallet address", p.address],
+        ...(p.memo ? [["Destination tag", p.memo] as Row] : []),
+        ...(p.txHash ? [["Transaction ID / hash", p.txHash] as Row] : []),
+        ["Account balance now", `${formatMoney(p.balanceMinor, p.currency)} IP Coins`],
+        ["Reference", p.id],
+        ["Date (UTC)", when(p.date)],
+      ],
+      { label: "View my account", href: `${site()}/#home` },
+      "If these funds have not arrived in your wallet, reply to this email straight away.",
+    ),
+  }),
   adminSuspicious: (p: { reason: string; details: Row[] }) => ({
     subject: "[Island Pay] Suspicious transaction alert",
     html: layout("Suspicious transaction alert", esc(p.reason), p.details, { label: "Review now", href: `${site()}/#admin` }, "No funds were credited automatically for mismatched or unverified events."),
