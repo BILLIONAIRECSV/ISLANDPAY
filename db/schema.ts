@@ -223,7 +223,7 @@ export const walletFundTransfers = pgTable("wallet_fund_transfers", {
   walletAddress: text("wallet_address").notNull(),
   walletMemo: text("wallet_memo"),
   note: text("note"),
-  status: text("status").notNull().default("credited"), // credited
+  status: text("status").notNull().default("credited"), // credited | delivered
   emailStatus: text("email_status").notNull().default("pending"), // pending | sent | failed | skipped
   emailError: text("email_error"),
   emailProviderId: text("email_provider_id"),
@@ -231,6 +231,13 @@ export const walletFundTransfers = pgTable("wallet_fund_transfers", {
   sentByEmail: text("sent_by_email").notNull(),
   createdAt: ts("created_at").notNull().defaultNow(),
   emailedAt: ts("emailed_at"),
+  // Set when an admin confirms the customer received the crypto in their external wallet. The IP Coins
+  // are then deducted from the customer's balance (ledger entry kind "wallet_payout").
+  deliveredAt: ts("delivered_at"),
+  deliveredById: text("delivered_by_id"),
+  deliveredByEmail: text("delivered_by_email"),
+  deliveryTxHash: text("delivery_tx_hash"),
+  deliveryEmailStatus: text("delivery_email_status"), // sent | failed | skipped
 }, (t) => [
   uniqueIndex("wallet_fund_transfers_idempotency_uq").on(t.idempotencyKey),
   index("wallet_fund_transfers_user_idx").on(t.userId, t.createdAt),

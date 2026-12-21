@@ -12,7 +12,7 @@ import { applyProviderOrder, confirmBankTransferTx, rejectBankTransferTx, revers
 import { NETWORK_NAMES } from "../../lib/crypto-wallets.js";
 import { isBankProvider } from "../../lib/banks.js";
 import { EMAIL_TEMPLATES, NAME_TOKEN, emailHistory, listCustomers, sendCustomerEmail } from "../../lib/customer-emails.js";
-import { fundsOverview, resendFundsEmail, sendFunds } from "../../lib/wallet-funds.js";
+import { fundsOverview, markFundsDelivered, resendFundsEmail, sendFunds } from "../../lib/wallet-funds.js";
 import { cryptoCheckoutReady, cryptoWebhookReady, nowpaymentsConfig, PROVIDER, refreshInvoice } from "../../lib/nowpayments.js";
 
 const destLabel = (d: typeof payoutDestinations.$inferSelect) =>
@@ -346,6 +346,11 @@ export default async (req: Request, context: Context) => {
       }
       if (req.method === "POST" && isUuid(id) && action === "resend-email") {
         const out = await resendFundsEmail(admin, id!);
+        return json(out.body, out.status);
+      }
+      if (req.method === "POST" && isUuid(id) && action === "mark-received") {
+        // Customer received the crypto in their external wallet: deduct the transfer's IP Coins once.
+        const out = await markFundsDelivered(admin, id!, body, (p) => context.waitUntil(p));
         return json(out.body, out.status);
       }
       return error(405, "Method not allowed");
