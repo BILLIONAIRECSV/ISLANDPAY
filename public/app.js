@@ -295,7 +295,7 @@ const A=window.A={go,
 
 // ---------- boot ----------
 (async()=>{
-  try{const r=await ID.handleAuthCallback();if(r){if(r.type==='recovery'){S.recovery=true;history.replaceState(null,'','#account')}else if(r.type==='confirmation'){toast('Email verified — welcome to Island Pay!','ok');history.replaceState(null,'','#home')}else if(r.type==='invite'){toast('Invite links: set your password via “Forgot your password?”');history.replaceState(null,'','#account')}else history.replaceState(null,'','#home')}}catch(e){toast(authMsg(e),'bad')}
+  try{const r=await ID.handleAuthCallback();if(r){if(r.type==='recovery'){S.recovery=true;history.replaceState(null,'','#account')}else if(r.type==='confirmation'){toast('Email verified — welcome to Island Pay!','ok');history.replaceState(null,'','#home')}else if(r.type==='invite'){toast('Invite links: set your password via “Forgot your password?”');history.replaceState(null,'','#account')}else history.replaceState(null,'','#home')}}catch(e){const h=location.hash;if(/recovery_token=/.test(h)){S.authTab='forgot';history.replaceState(null,'','#account');toast('This password reset link has expired or was already used. Enter your email to get a new one.','bad')}else if(/confirmation_token=/.test(h)){S.authTab='login';history.replaceState(null,'','#account');toast('This verification link has expired or was already used. Try logging in, or sign up again.','bad')}else{if(/_token=/.test(h))history.replaceState(null,'','#home');toast(authMsg(e),'bad')}}
   S.user=await ID.getUser().catch(()=>null);
   ID.onAuthChange((ev,u)=>{if(ev===ID.AUTH_EVENTS.TOKEN_REFRESH)return;S.user=u;if(!u){S.me=null;S.deps=null;S.wallets=null}route()});
   addEventListener('hashchange',route);await route();
