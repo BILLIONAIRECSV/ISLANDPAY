@@ -102,6 +102,23 @@ export const templates = {
     subject: `[Island Pay] Bank transfer cancelled by customer: ${formatMoney(d.grossMinor, d.currency)} · ${d.providerOrderId}`,
     html: layout("Customer cancelled a bank transfer", `Customer ${esc(d.email)} cancelled their ${esc(d.bankName)} transfer with reference <b>${esc(d.providerOrderId)}</b> before sending it. No IP Coins were credited and no fee was recorded. There is nothing to approve. If money with this reference still arrives, contact the customer before taking any action.`, [["Customer", d.email], ...depositRows(d)], { label: "Open admin dashboard", href: `${site()}/#admin` }),
   }),
+  fundsAdded: (p: { name?: string | null; amountMinor: number; currency: string; asset: string; network: string; address: string; memo?: string | null; note?: string | null; id: string; date: Date | string }) => ({
+    subject: `Funds added: ${formatMoney(p.amountMinor, p.currency)} IP Coins · Island Pay`,
+    html: layout(
+      "Funds added to your account",
+      `${p.name ? "Dear " + esc(p.name) + ", " : ""}<b>${esc(formatMoney(p.amountMinor, p.currency))}</b> in IP Coins has been added to your Island Pay account. You can see it now in your account balance. These funds will also be available in your registered crypto wallet address shown below.${p.note ? `<br><br>${esc(p.note)}` : ""}`,
+      [
+        ["Amount added", `${formatMoney(p.amountMinor, p.currency)} IP Coins`],
+        ["Wallet", `${p.asset} · ${p.network}`],
+        ["Wallet address", p.address],
+        ...(p.memo ? [["Destination tag", p.memo] as Row] : []),
+        ["Reference", p.id],
+        ["Date (UTC)", when(p.date)],
+      ],
+      { label: "View my balance", href: `${site()}/#home` },
+      "If you did not expect these funds or the wallet address above is not yours, reply to this email before using them.",
+    ),
+  }),
   adminSuspicious: (p: { reason: string; details: Row[] }) => ({
     subject: "[Island Pay] Suspicious transaction alert",
     html: layout("Suspicious transaction alert", esc(p.reason), p.details, { label: "Review now", href: `${site()}/#admin` }, "No funds were credited automatically for mismatched or unverified events."),

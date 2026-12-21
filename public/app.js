@@ -51,6 +51,8 @@ const pendHtml=()=>(S.me?.pendingApproval||[]).filter(p=>p.amountMinor>0).map(p=
 const accHtml=()=>{const me=S.me,main=me.balance.currency;const acc=(me.accounts&&me.accounts.length?me.accounts:[{currency:main,availableMinor:me.balance.availableMinor,lockedMinor:0,totalMinor:me.balance.availableMinor}]);
  const nz=acc.filter(a=>a.totalMinor);const list=nz.length?nz.sort((a,b)=>(a.currency===main?-1:b.currency===main?1:0)):acc.filter(a=>a.currency===main);
  return list.map((a,i)=>`<div class="${i?'acc2':''}"><div class="n">${fmt(a.totalMinor,a.currency)}</div><span class="mut">${esc(a.currency)} IP Coins</span>${a.lockedMinor>0?`<div class="row" style="border:0;padding:8px 0 0"><span class="mut">Available to use</span><b>${fmt(a.availableMinor,a.currency)}</b></div><div class="row" style="border:0;padding:4px 0 0"><span class="mut">🔒 Locked · pending approval</span><b>${fmt(a.lockedMinor,a.currency)}</b></div><div class="pendbox"><span>🔒 <b>${fmt(a.lockedMinor,a.currency)}</b> IP Coins added to your balance <span class="pill pending">locked</span></span><span class="mut">From bank transfer${(me.pendingApproval.find(p=>p.currency===a.currency)?.count||0)>1?'s':''} you marked as paid (after the 8.88% fee). They unlock as soon as Island Pay confirms the money arrived.</span></div>`:''}</div>`).join('');};
+// IP Coins an Island Pay administrator sent to the customer for their saved crypto wallet.
+const fundsHtml=n=>{const f=(S.me?.fundsReceived||[]).slice(0,n);if(!f.length)return'';return`<h2>Funds received</h2><div class="card">${f.map(t=>`<div class="row"><div><b>IP Coins added by Island Pay</b><div class="mut">${dt(t.createdAt)} · ${esc(t.asset)} · ${esc(t.networkName)}</div><div class="mut" style="font-size:12px;word-break:break-all">Wallet ${esc(t.address)}</div>${t.note?`<div class="mut" style="font-size:12px">${esc(t.note)}</div>`:''}</div><div style="text-align:right"><b class="ok">+${fmt(t.amountMinor,t.currency)}</b><div class="mut" style="font-size:12px">${pill('credited')}</div></div></div>`).join('')}</div>`};
 const needLogin=msg=>`<div class="bal"><b>${msg}</b><p class="mut">Log in or create a free Island Pay account to continue.</p><button class="btn" onclick="A.go('account')">Log in or sign up</button></div>`;
 
 // ---------- views ----------
@@ -84,7 +86,7 @@ wallets:p=>walletsView(p),
 home:()=>hdr()+(S.user?`<div class="bal"><div class="row" style="border:0;padding:0"><small>Account balance</small><span class="chip s">${esc(S.user.email)}</span></div>${S.me?accHtml():'<div class="n"><span class="spin dk"></span></div>'}</div>`
   :`<div class="bal"><small>Welcome to Island Pay</small><div class="big">Pay · Shop · Book · Enjoy</div><p class="mut">Buy Island Pay credits securely. A transparent 8.88% platform fee applies — 91.12% of every deposit goes straight to your balance.</p><button class="btn" onclick="A.go('account')">Log in or create account</button></div>`)+
   `<div class="acts"><button class="act" onclick="A.go('buy')"><b>＋</b>Buy credits</button><button class="act" onclick="A.go('activity')"><b>☰</b>Activity</button><button class="act g" onclick="A.go('account')"><b>👤</b>Account</button>${isAdmin()?`<button class="act g" onclick="A.go('admin')"><b>★</b>Admin</button>`:`<button class="act g" onclick="A.go('buy')"><b>₮</b>Credits</button>`}</div>`+
-  (S.user?`<h2>Recent activity${S.deps?.length?'<button class="clrall" style="float:right" onclick="A.clearAllAct()">Clear all</button>':''}</h2>${actList(3)}`:'')+
+  (S.user?fundsHtml(3):'')+(S.user?`<h2>Recent activity${S.deps?.length?'<button class="clrall" style="float:right" onclick="A.clearAllAct()">Clear all</button>':''}</h2>${actList(3)}`:'')+
   `<h2>How it works</h2><div class="card"><div class="row"><span>1. Choose an amount</span><span class="mut">$25 – $10,000</span></div><div class="row"><span>2. Review fee &amp; credits</span><span class="mut">8.88% / 91.12%</span></div><div class="row"><span>3. Pay with crypto or your local bank</span><span class="mut">NOWPayments · Aruba Bank · CMB · RBC</span></div><div class="row"><span>4. Credits added</span><span class="mut">after payment is confirmed</span></div></div>`,
 buy:()=>{if(!S.user)return hdr()+needLogin('Buy Island Pay credits');if(S.method==='bank')return hdr()+bankView();const c=S.cfg;const cur$=c?.currency||'USD';
   return hdr()+`<div class="bal"><b>Buy credits</b><label for="amt">Deposit amount (${esc(cur$)})</label><input id="amt" inputmode="decimal" placeholder="0.00" value="${esc(S.amountStr)}" oninput="A.setAmount(this.value)">
@@ -93,7 +95,7 @@ buy:()=>{if(!S.user)return hdr()+needLogin('Buy Island Pay credits');if(S.method
   <div id="rv">${reviewHtml()}</div><div class="note">${c&&!c.provider.ready?'Crypto checkout is temporarily unavailable. No payment will be taken until it is back online.':'Pay with cryptocurrency (BTC, ETH, USDT and more) via NOWPayments.'}</div>
   <div class="card"><b>Prefer to pay from your bank account?</b><p class="mut" style="margin:6px 0 0">Transfer Aruban florin (AWG) from Aruba Bank, CMB or RBC Royal Bank using your own banking app.</p><button class="btn ghost" id="localbank" onclick="A.payMethod('bank')">🏦 Pay with Local Bank</button></div>
   <div class="note green">✓ Visa and Mastercard payments are available.</div>`},
-activity:()=>hdr()+(S.user?`<div class="bal"><div class="row" style="border:0;padding:0 0 4px"><b>All activity</b>${S.deps?.length?'<button class="clrall" onclick="A.clearAllAct()">Clear all</button>':''}</div>${S.deps==null?'<p class="mut"><span class="spin dk"></span>Loading…</p>':S.deps.length?S.deps.map(depRow).join(''):'<p class="mut">No activity yet.</p>'}</div>`:needLogin('Your activity')),
+activity:()=>hdr()+(S.user?fundsHtml(100):'')+(S.user?`<div class="bal"><div class="row" style="border:0;padding:0 0 4px"><b>All activity</b>${S.deps?.length?'<button class="clrall" onclick="A.clearAllAct()">Clear all</button>':''}</div>${S.deps==null?'<p class="mut"><span class="spin dk"></span>Loading…</p>':S.deps.length?S.deps.map(depRow).join(''):'<p class="mut">No activity yet.</p>'}</div>`:needLogin('Your activity')),
 receipt:p=>{if(!S.user)return hdr()+needLogin('Receipt');const r=S.receipt;if(!r||r.deposit.id!==p[0])return hdr()+`<div class="bal"><span class="spin dk"></span>Loading receipt…</div>`;const d=r.deposit;if(d.bankTransfer)return hdr()+bankReceipt(d);
   const head=d.status==='succeeded'?`<div class="okbox" style="font-size:15px">✓ Payment confirmed — ${fmt(d.customerCreditMinor,d.currency)} credits added to your balance.</div>`
    :['created','pending'].includes(d.status)?`<div class="note green" style="margin:10px 0"><span class="spin dk"></span>Waiting for the payment provider to confirm your payment. Credits are added only after confirmation — this page updates automatically.</div>`
@@ -116,7 +118,7 @@ account:()=>{if(S.recovery)return hdr()+`<div class="bal"><b>Set a new password<
   <div class="card" style="margin-top:12px"><b>◈ My Crypto Wallets</b><p class="mut">Save and manage your public receiving addresses for USDT, BTC, ETH and more.</p><button class="btn ghost" onclick="A.go('wallets')">Manage my crypto wallets</button></div>
    <div class="pad"><button class="btn bad" onclick="A.logout()">Log out</button></div>`},
 admin:()=>{if(!S.user)return hdr()+needLogin('Administrator');if(!S.me)return hdr()+'<div class="bal"><span class="spin dk"></span>Loading…</div>';if(!isAdmin())return hdr()+'<div class="bal"><b>Administrator access required</b><p class="mut">This area is restricted to authorized Island Pay administrators.</p></div>';
-  const T=[['summary','Revenue'],['withdrawals','Withdrawals'],['destinations','Payout destinations'],['deposits','Deposits'],['ledger','Ledger'],['audit','Audit log'],['emails','Emails'],['wallets','Customer Crypto Wallets'],['custemails','Customer Email Notifications']];
+  const T=[['summary','Revenue'],['withdrawals','Withdrawals'],['destinations','Payout destinations'],['deposits','Deposits'],['ledger','Ledger'],['audit','Audit log'],['emails','Emails'],['wallets','Customer Crypto Wallets'],['custemails','Customer Email Notifications'],['funds','Send Funds to Wallets']];
   return hdr()+`<div class="bal"><b>Island Pay administration</b><p class="mut">All figures come from the live ledger database.</p></div><div class="tabs">${T.map(t=>`<button class="${S.admTab===t[0]?'on':''}" onclick="A.admTab('${t[0]}')">${t[1]}</button>`).join('')}</div>${ADM[S.admTab]()}`}
 };
 function reviewHtml(){const q=S.quote;if(S.quoteErr)return`<div class="card"><div class="err" style="margin:0">${esc(S.quoteErr)}</div></div>`;if(!q)return'';
@@ -203,14 +205,14 @@ const destDetail=(d,short)=>d.type==='crypto'?`<div class="row"><span>Asset / ne
 const L={
 wallets:async()=>{if(S.user){const d=await api('/api/wallets');S.wallets=d.wallets;S.wAssets=d.assets;S.wNet=d.networkNames}},
 home:async()=>{if(S.user){await loadMe();S.deps=(await api('/api/deposits')).deposits}},
-activity:async()=>{if(S.user)S.deps=(await api('/api/deposits')).deposits},
+activity:async()=>{if(S.user){await loadMe();S.deps=(await api('/api/deposits')).deposits}},
 buy:async()=>{S.cfg=await api('/api/quote');if(S.method==='bank'&&!S.bcfg)S.bcfg=await api('/api/bank-payments')},
 account:async()=>{if(S.user)await loadMe()},
 receipt:async p=>{if(!S.user||!p[0])return;S.receipt=await api('/api/deposits/'+encodeURIComponent(p[0]));pollReceipt(p[0])},
 admin:async()=>{if(!S.me)await loadMe();if(isAdmin())await loadAdm()},
 };
-async function loadAdm(){const t=S.admTab;const need={summary:['summary'],withdrawals:['summary','destinations','withdrawals'],destinations:['destinations'],deposits:['deposits'],ledger:['ledger'],audit:['audit'],emails:['emails'],wallets:['wallets'],custemails:['customer-emails']}[t];
-  await Promise.all(need.map(async k=>{const d=await api('/api/admin/'+k);S.adm[k]=(k==='summary'||k==='customer-emails')?d:(d[k]||d.entries||d.wallets)}))}
+async function loadAdm(){const t=S.admTab;const need={summary:['summary'],withdrawals:['summary','destinations','withdrawals'],destinations:['destinations'],deposits:['deposits'],ledger:['ledger'],audit:['audit'],emails:['emails'],wallets:['wallets'],custemails:['customer-emails'],funds:['funds']}[t];
+  await Promise.all(need.map(async k=>{const d=await api('/api/admin/'+k);S.adm[k]=(k==='summary'||k==='customer-emails'||k==='funds')?d:(d[k]||d.entries||d.wallets)}))}
 let pollN=0,pollId=null;
 async function pollReceipt(id){if(pollId===id)return;pollId=id;pollN=0;
   const tick=async()=>{if(cur().v!=='receipt'||cur().p[0]!==id){pollId=null;return}const d=S.receipt?.deposit;if(!d||!['created','pending'].includes(d.status)||pollN++>(d.bankTransfer?240:20)){pollId=null;return}
@@ -267,7 +269,7 @@ const A=window.A={go,
  async forgot(e){e.preventDefault();const f=e.target;busy(f,true);try{await ID.requestPasswordRecovery(f.email.value.trim());showOk(f,'If an account exists for that email, a password reset link is on its way.')}catch(err){showErr(f,authMsg(err))}finally{busy(f,false)}},
  async setPassword(e,recovery){e.preventDefault();const f=e.target;if(f.pw.value!==f.pw2.value)return showErr(f,'Passwords do not match.');busy(f,true);try{await ID.updateUser({password:f.pw.value});f.reset();if(recovery){S.recovery=false;S.user=await ID.getUser();await loadMe();toast('Password updated','ok');go('home')}else showOk(f,'Password updated.')}catch(err){showErr(f,authMsg(err))}finally{busy(f,false)}},
  async saveProfile(e){e.preventDefault();const f=e.target;busy(f,true);try{S.me=await api('/api/me',{method:'PATCH',body:{fullName:f.fullName.value,phone:f.phone.value,country:f.country.value}});showOk(f,'Details saved.')}catch(err){showErr(f,err.message)}finally{busy(f,false)}},
- async logout(){try{await ID.logout()}catch{}Object.assign(S,{user:null,me:null,deps:null,receipt:null,adm:{},wallets:null,wEditId:null,admWUser:null,ce:null});toast('You have been logged out');go('home')},
+ async logout(){try{await ID.logout()}catch{}Object.assign(S,{user:null,me:null,deps:null,receipt:null,adm:{},wallets:null,wEditId:null,admWUser:null,ce:null,fd:null});toast('You have been logged out');go('home')},
  async admTab(t){S.admTab=t;S.wdReview=null;render();try{await loadAdm()}catch(e){toast(e.message,'bad')}render()},
  destType(t){S.destType=t;render()},
  async destAdd(e){e.preventDefault();const f=e.target;const body={type:S.destType};for(const el of f.elements)if(el.name)body[el.name]=el.value;busy(f,true);try{await api('/api/admin/destinations',{method:'POST',body});toast('Destination saved — verify it next','ok');await loadAdm();render()}catch(err){showErr(f,err.message)}finally{busy(f,false)}},
@@ -350,6 +352,63 @@ Object.assign(A,{
    s.key=uuid();
    if(e.status===409&&e.data?.code==='duplicate'){render();if(confirm(`${e.message}\n\nSend the same email again anyway?`))return A.ceSend(true);s.err='Not sent: this exact email was already sent to this customer.';return render()}
    s.err=e.message;if(e.status===502){s.review=false;toast('Email delivery failed','bad')}await loadAdm().catch(()=>{});render()}},
+});
+
+// ---------- admin: send funds to customer wallets ----------
+// Adds IP Coins to the balance of a customer who saved a crypto wallet and emails them. Server-side,
+// one ledger entry per transfer, one-time request key so a retry never credits twice. No on-chain transfer.
+const fdState=()=>S.fd||(S.fd={userId:'',walletId:'',amount:'',note:'',q:'',review:false,key:null,sending:false,err:'',ok:''});
+const fdData=()=>S.adm.funds;
+const fdCustomer=()=>{const d=fdData(),s=fdState();return d&&d.customers.find(c=>c.userId===s.userId)};
+const fdWallet=()=>{const c=fdCustomer(),s=fdState();return c&&c.wallets.find(w=>w.id===s.walletId)};
+ADM.funds=()=>{const d=fdData();if(!d)return loading;const s=fdState(),c=fdCustomer(),w=fdWallet(),cur$=d.currency,amt=parseMinor(s.amount);
+  const q=s.q.toLowerCase(),list=d.customers.filter(x=>!q||[x.name,x.email].some(v=>String(v||'').toLowerCase().includes(q)));
+  const tr=d.transfers,mine=c?tr.filter(t=>t.userId===c.userId):tr,total=tr.reduce((a,t)=>a+Number(t.amountMinor),0);
+  const top=`<div class="grid">${tile('Customers with a crypto wallet',d.customers.length)+tile('Transfers sent',tr.length)+tile('Total IP Coins sent',fmt(total,cur$))}</div>
+  ${d.deliveryConfigured?'':'<div class="note">Email delivery is not configured on the server. Funds are still credited, but the customer email is recorded as skipped.</div>'}
+  <div class="note">Sending adds IP Coins to the customer's Island Pay balance straight away and emails them. It does <b>not</b> send crypto on the blockchain — transfer the crypto to the wallet address yourself.</div>`;
+  let main;
+  if(s.review&&c&&w&&amt){main=`<div class="card"><b>Confirm before sending funds</b><p class="mut">Check the customer, wallet and amount. The IP Coins are added to their balance immediately.</p>
+    <div class="row"><span>Customer</span><b>${esc(c.name||'—')}</b></div><div class="row"><span>Email</span><b>${esc(c.email)}</b></div>
+    <div class="row"><span>Wallet</span><b>${esc(w.asset)} · ${esc(w.networkName)}</b></div><div class="row"><span>Wallet address</span><b style="word-break:break-all;text-align:right">${esc(w.address)}${w.memo?' · tag '+esc(w.memo):''}</b></div>
+    <div class="row"><span>Current balance</span><span>${fmt(c.availableMinor,cur$)}</span></div><div class="row"><span>Amount to add</span><b class="ok" style="font-size:18px">+${fmt(amt,cur$)} IP Coins</b></div><div class="row"><span>New balance</span><b>${fmt(c.availableMinor+amt,cur$)}</b></div>
+    ${s.note?`<div class="row"><span>Message to customer</span><span>${esc(s.note)}</span></div>`:''}
+    <div class="err">${esc(s.err)}</div>
+    <button class="btn" onclick="A.fdSend()" ${s.sending?'disabled':''}>${s.sending?'<span class="spin"></span>Sending…':'Confirm &amp; send funds'}</button>
+    <button class="btn ghost" onclick="A.fdBack()" ${s.sending?'disabled':''}>Back to edit</button></div>`}
+  else{main=`<div class="card"><b>1 · Choose a customer</b><p class="mut">Only customers who have saved a crypto wallet are listed.</p><div class="two"><div><label>Search customers</label><input id="fdq" placeholder="Name or email" value="${esc(s.q)}" oninput="A.fdQ(this.value)"></div>
+    <div><label>Customer email (${list.length})</label><select onchange="A.fdUser(this.value)"><option value="">Select a customer…</option>${list.map(x=>`<option value="${esc(x.userId)}" ${x.userId===s.userId?'selected':''}>${esc(x.email)}${x.name?' — '+esc(x.name):''}</option>`).join('')}${c&&!list.includes(c)?`<option value="${esc(c.userId)}" selected>${esc(c.email)}</option>`:''}</select></div></div>
+    ${c?`<div class="row"><span>Name</span><b>${esc(c.name||'—')}</b></div><div class="row"><span>Email verified</span>${pill(c.confirmed?'yes':'no')}</div><div class="row"><span>Current IP Coin balance</span><b>${fmt(c.availableMinor,cur$)}</b></div>`:''}</div>
+    ${c?`<div class="card"><b>2 · Choose their crypto wallet</b>${c.wallets.map(x=>`<label class="chk" style="align-items:flex-start"><input type="radio" name="fdw" ${x.id===s.walletId?'checked':''} onchange="A.fdWallet('${esc(x.id)}')"> <span><b>${esc(x.asset)}</b> · ${esc(x.networkName)}<br><span class="mut" style="font-size:12px;word-break:break-all">${esc(x.address)}${x.memo?' · tag '+esc(x.memo):''}</span></span></label>`).join('')}</div>
+    <div class="card"><b>3 · Amount of IP Coins</b><label for="fdamt">Amount (${esc(cur$)} IP Coins)</label><input id="fdamt" inputmode="decimal" placeholder="0.00" value="${esc(s.amount)}" oninput="A.fdField('amount',this.value)">
+    <label for="fdnote">Message to the customer (optional, included in the email)</label><textarea id="fdnote" rows="3" maxlength="1000" oninput="A.fdField('note',this.value)">${esc(s.note)}</textarea>
+    <p class="mut" style="font-size:12px">Max ${fmt(d.maxMinor,cur$)} per transfer. The customer gets an email saying the funds were added to their account and will be available in their crypto wallet address.</p>
+    <div class="okbox">${esc(s.ok)}</div><div class="err">${esc(s.err)}</div>
+    <button class="btn" onclick="A.fdReview()">Send funds</button></div>`:`<div class="okbox">${esc(s.ok)}</div>`}`}
+  const rows=mine.map(t=>`<tr><td>${dt(t.createdAt)}</td><td>${esc(t.recipient)}</td><td><b>${fmt(t.amountMinor,t.currency)}</b></td><td>${esc(t.walletAsset)} · ${esc(t.walletNetwork)}<div class="mut" style="font-size:11px;word-break:break-all">${esc(t.walletAddress)}</div></td><td>${pill(t.status)}</td><td>${pill(t.emailStatus)}${t.emailError?`<div class="mut" style="font-size:11px">${esc(t.emailError)}</div>`:''}${t.emailStatus!=='sent'?` <button class="btn sm ghost" onclick="A.fdResend('${esc(t.id)}')">Resend email</button>`:''}</td><td class="mut">${esc(t.sentByEmail)}</td></tr>`);
+  return top+main+`<div class="card" style="margin-bottom:0"><b>${c?`Funds sent to ${esc(c.email)}`:'Funds sent history'}</b> <button class="btn sm ghost" onclick="A.fdReload()">Refresh</button></div>`+tbl(['Date','Customer','Amount','Wallet','Status','Email','Sent by'],rows)};
+Object.assign(A,{
+ fdQ(v){fdState().q=v;render();const i=$('fdq');if(i){i.focus();i.setSelectionRange(v.length,v.length)}},
+ fdUser(id){const s=fdState();s.userId=id;s.err='';s.ok='';const c=fdCustomer();s.walletId=c&&c.wallets.length===1?c.wallets[0].id:'';render()},
+ fdWallet(id){fdState().walletId=id;render()},
+ fdField(k,v){fdState()[k]=v},
+ fdReview(){const s=fdState(),d=fdData();s.err='';s.ok='';if(!fdCustomer()){s.err='Choose a customer first.';return render()}if(!fdWallet()){s.err='Choose the customer\'s crypto wallet.';return render()}
+  const a=parseMinor(s.amount);if(!a){s.err='Enter an amount greater than zero (up to 2 decimals).';return render()}if(a>d.maxMinor){s.err=`The maximum per transfer is ${fmt(d.maxMinor,d.currency)}.`;return render()}
+  s.review=true;s.key=uuid();render();window.scrollTo(0,0)},
+ fdBack(){const s=fdState();s.review=false;s.err='';s.key=null;render()},
+ async fdReload(){try{await loadAdm()}catch(e){toast(e.message,'bad')}render()},
+ async fdSend(){const s=fdState(),c=fdCustomer(),w=fdWallet(),d=fdData();if(!c||!w||s.sending)return;const a=parseMinor(s.amount);
+  if(!confirm(`Add ${fmt(a,d.currency)} IP Coins to ${c.email}?\n\nThe funds are credited to their Island Pay balance immediately and they are emailed.`))return;
+  s.sending=true;s.err='';render();
+  try{const r=await api('/api/admin/funds',{method:'POST',body:{userId:c.userId,walletId:w.id,amount:s.amount,note:s.note,idempotencyKey:s.key,confirm:true}});const t=r.transfer;
+   Object.assign(s,{sending:false,review:false,key:null,amount:'',note:''});
+   s.ok=r.duplicate?'This transfer was already submitted. It was not credited again.':`${fmt(t.amountMinor,t.currency)} IP Coins added to ${t.recipient}. Email: ${t.emailStatus}${t.emailError?' ('+t.emailError+')':''}.`;
+   toast(r.duplicate?'Already submitted — not credited again':'Funds sent','ok');await loadAdm().catch(()=>{});render()}
+  catch(e){s.sending=false;if(!e.status){s.err='Network problem: we could not confirm whether the funds were sent. Press the button again to retry safely — they will not be credited twice.';return render()}
+   s.key=uuid();s.err=e.message;render()}},
+ async fdResend(id){if(!confirm('Send the “funds added” email to this customer again? No funds are credited again.'))return;
+  try{const r=await api('/api/admin/funds/'+encodeURIComponent(id)+'/resend-email',{method:'POST',body:{}});toast(r.transfer.emailStatus==='sent'?'Email sent':'Email '+r.transfer.emailStatus,r.transfer.emailStatus==='sent'?'ok':'bad')}catch(e){toast(e.message,'bad')}
+  await loadAdm().catch(()=>{});render()},
 });
 
 // ---------- boot ----------

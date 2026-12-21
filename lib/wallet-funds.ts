@@ -1,0 +1,161 @@
+// Admin → Send Funds.
+// An administrator adds IP Coins to the balance of a customer who has saved a crypto wallet, and the
+// customer is emailed. The credit is written to customer_balances and the append-only ledger in one
+// transaction, so balances keep reconciling. No crypto is sent on-chain from here.
+import { Resend } from "resend";
+import { desc, eq, inArray, sql } from "drizzle-orm";
+import { db, customerBalances, customerWallets, emailEvents, ledgerEntries, profiles, walletFundTransfers } from "../db/index.js";
+import { audit } from "./audit.js";
+import type { AuthUser } from "./auth.js";
+import { adminEmails, MAIN_EMAIL, sendEmail, templates } from "./email.js";
+import { NETWORK_NAMES } from "./crypto-wallets.js";
+import { listCustomers } from "./customer-emails.js";
+import { depositCurrency, formatMoney, parseDecimalToMinor } from "./money.js";
+import { isUuid } from "./http.js";
+
+export const maxFundsMinor = () => Number(process.env.MAX_ADMIN_FUNDS_MINOR || 100_000_000); // $1,000,000.00
+
+/** Customers who have saved at least one crypto wallet, with their wallets and balance. */
+export async function fundsOverview() {
+  const currency = depositCurrency();
+  const wallets = await db.select().from(customerWallets).orderBy(desc(customerWallets.updatedAt));
+  const ids = [...new Set(wallets.map((w) => w.userId))];
+  const { customers } = await listCustomers();
+  const byId = new Map(customers.map((c) => [c.userId, c]));
+  const profs = ids.length ? await db.select().from(profiles).where(inArray(profiles.userId, ids)) : [];
+  const profById = new Map(profs.map((p) => [p.userId, p]));
+  const bals = ids.length ? await db.select().from(customerBalances).where(inArray(customerBalances.userId, ids)) : [];
+  const transfers = await db.select().from(walletFundTransfers).orderBy(desc(walletFundTransfers.createdAt)).limit(300);
+
+  const list = ids.map((userId) => {
+    const c = byId.get(userId), p = profById.get(userId);
+    const email = (c?.email || p?.email || "").toLowerCase();
+    return {
+      userId, email, name: c?.name || p?.fullName || null, confirmed: c ? c.confirmed : true,
+      availableMinor: Number(bals.find((b) => b.userId === userId && b.currency === currency)?.availableMinor ?? 0),
+      wallets: wallets.filter((w) => w.userId === userId).map((w) => ({
+        id: w.id, asset: w.asset, network: w.network, networkName: NETWORK_NAMES[w.network] ?? w.network, address: w.address, memo: w.memo,
+      })),
+    };
+  }).filter((c) => c.email).sort((a, b) => a.email.localeCompare(b.email));
+
+  return {
+    currency, maxMinor: maxFundsMinor(), customers: list, transfers,
+    deliveryConfigured: Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM),
+  };
+}
+
+type Result = { status: number; body: Record<string, unknown> };
+const clean = (v: unknown, max: number) => String(v ?? "").replace(/\r\n?/g, "\n").trim().slice(0, max);
+
+export async function sendFunds(admin: AuthUser, input: Record<string, any>, waitUntil: (p: Promise<unknown>) => void): Promise<Result> {
+  const fail = (status: number, error: string) => ({ status, body: { error } });
+  const userId = clean(input.userId, 200);
+  const key = clean(input.idempotencyKey, 100);
+  const walletId = clean(input.walletId, 100);
+  const note = clean(input.note, 1000) || null;
+  const amountMinor = parseDecimalToMinor(input.amount);
+  const currency = depositCurrency();
+  if (!userId) return fail(422, "Choose a customer.");
+  if (!isUuid(walletId)) return fail(422, "Choose the customer's crypto wallet.");
+  if (amountMinor == null || amountMinor <= 0) return fail(422, "Enter an amount greater than zero (up to 2 decimals).");
+  if (amountMinor > maxFundsMinor()) return fail(422, `The maximum per transfer is ${formatMoney(maxFundsMinor(), currency)}.`);
+  if (!isUuid(key)) return fail(422, "Missing request key. Reload the page and try again.");
+  if (input.confirm !== true) return fail(422, "Please confirm before sending funds.");
+
+  // Same request again (double click, retry after a network error): never credit twice.
+  const [prior] = await db.select().from(walletFundTransfers).where(eq(walletFundTransfers.idempotencyKey, key));
+  if (prior) return { status: 200, body: { transfer: prior, duplicate: true } };
+
+  // The wallet must belong to this customer; the email address comes from the server, never the browser.
+  const [wallet] = await db.select().from(customerWallets).where(eq(customerWallets.id, walletId));
+  if (!wallet || wallet.userId !== userId) return fail(404, "That wallet does not belong to this customer. Reload and try again.");
+  const { customers } = await listCustomers();
+  const c = customers.find((x) => x.userId === userId);
+  const [p] = await db.select().from(profiles).where(eq(profiles.userId, userId));
+  const email = (c?.email || p?.email || "").toLowerCase();
+  if (!email) return fail(404, "This customer was not found.");
+  const name = p?.fullName || c?.name || null;
+
+  const out = await db.transaction(async (tx) => {
+    const [row] = await tx.insert(walletFundTransfers).values({
+      idempotencyKey: key, userId, recipient: email, customerName: name, currency, amountMinor,
+      walletId: wallet.id, walletAsset: wallet.asset, walletNetwork: wallet.network, walletAddress: wallet.address, walletMemo: wallet.memo,
+      note, sentById: admin.id, sentByEmail: admin.email,
+    }).onConflictDoNothing().returning();
+    if (!row) return null; // a concurrent request with the same key won
+    const now = new Date();
+    await tx.insert(customerBalances).values({ userId, currency, availableMinor: amountMinor })
+      .onConflictDoUpdate({ target: [customerBalances.userId, customerBalances.currency], set: { availableMinor: sql`${customerBalances.availableMinor} + ${amountMinor}`, updatedAt: now } });
+    await tx.insert(ledgerEntries).values({
+      userId, currency, account: "customer_credit", direction: "credit", kind: "admin_credit", amountMinor,
+      memo: `IP Coins sent by admin ${admin.email} · ${wallet.asset} ${wallet.network} wallet · transfer ${row.id}`,
+    });
+    await audit(tx, {
+      actorId: admin.id, actorEmail: admin.email, action: "customer_funds_sent", entityType: "wallet_fund_transfer", entityId: row.id,
+      details: { userId, recipient: email, amountMinor, currency, wallet: { asset: wallet.asset, network: wallet.network, address: wallet.address }, note },
+    });
+    return row;
+  });
+  if (!out) {
+    const [again] = await db.select().from(walletFundTransfers).where(eq(walletFundTransfers.idempotencyKey, key));
+    return { status: 200, body: { transfer: again, duplicate: true } };
+  }
+
+  // Funds are credited at this point. Email the customer, then record the outcome on the transfer.
+  const transfer = await emailCustomer(out);
+  waitUntil(sendEmail(adminEmails(), templates.adminSuspicious({
+    reason: `IP Coins were added to a customer's account by ${admin.email}.`,
+    details: [["Customer", email], ["Amount", formatMoney(amountMinor, currency)], ["Wallet", `${wallet.asset} · ${wallet.network} · ${wallet.address}`], ["Transfer", out.id]],
+  }), "admin_funds_sent", out.id));
+  return { status: 201, body: { transfer } };
+}
+
+async function emailCustomer(t: typeof walletFundTransfers.$inferSelect) {
+  let status = "skipped", providerId: string | null = null, err: string | null = null;
+  try {
+    if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) {
+      err = "Email delivery is not configured (RESEND_API_KEY / EMAIL_FROM).";
+    } else {
+      const tpl = templates.fundsAdded({
+        name: t.customerName, amountMinor: t.amountMinor, currency: t.currency, asset: t.walletAsset,
+        network: NETWORK_NAMES[t.walletNetwork] ?? t.walletNetwork, address: t.walletAddress, memo: t.walletMemo, note: t.note, id: t.id, date: t.createdAt,
+      });
+      const resend = new Resend(process.env.RESEND_API_KEY);
+      const r = await resend.emails.send(
+        { from: process.env.EMAIL_FROM, to: t.recipient, replyTo: MAIN_EMAIL, subject: tpl.subject, html: tpl.html },
+        { idempotencyKey: `funds-added/${t.id}` },
+      );
+      if (r.error) { status = "failed"; err = r.error.message; } else { status = "sent"; providerId = r.data?.id ?? null; }
+    }
+  } catch (e: any) {
+    status = "failed"; err = String(e?.message || e).slice(0, 500);
+  }
+  try {
+    await db.insert(emailEvents).values({ recipient: t.recipient, template: "funds_added", relatedId: t.id, status, providerId, error: err });
+  } catch (e) {
+    console.error("email log failed", e);
+  }
+  const [done] = await db.update(walletFundTransfers).set({ emailStatus: status, emailProviderId: providerId, emailError: err, emailedAt: new Date() })
+    .where(eq(walletFundTransfers.id, t.id)).returning();
+  return done ?? t;
+}
+
+/** Re-sends the "funds added" email for a transfer whose email failed. Never credits again. */
+export async function resendFundsEmail(admin: AuthUser, id: string): Promise<Result> {
+  const [t] = await db.select().from(walletFundTransfers).where(eq(walletFundTransfers.id, id));
+  if (!t) return { status: 404, body: { error: "Transfer not found." } };
+  if (t.emailStatus === "sent") return { status: 409, body: { error: "The email for this transfer was already delivered." } };
+  const done = await emailCustomer(t);
+  await audit(null, { actorId: admin.id, actorEmail: admin.email, action: `customer_funds_email_${done.emailStatus}`, entityType: "wallet_fund_transfer", entityId: t.id, details: { recipient: t.recipient, error: done.emailError } });
+  return { status: 200, body: { transfer: done } };
+}
+
+/** The customer's own fund transfers, for their account view. */
+export async function myFundTransfers(userId: string) {
+  const rows = await db.select().from(walletFundTransfers).where(eq(walletFundTransfers.userId, userId)).orderBy(desc(walletFundTransfers.createdAt)).limit(100);
+  return rows.map((t) => ({
+    id: t.id, currency: t.currency, amountMinor: t.amountMinor, asset: t.walletAsset, network: t.walletNetwork,
+    networkName: NETWORK_NAMES[t.walletNetwork] ?? t.walletNetwork, address: t.walletAddress, note: t.note, createdAt: t.createdAt,
+  }));
+}
