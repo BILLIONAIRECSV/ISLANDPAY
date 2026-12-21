@@ -5,6 +5,7 @@ import { requireUser } from "../../lib/auth.js";
 import { assertSameOrigin, error, json, readJson } from "../../lib/http.js";
 import { depositCurrency } from "../../lib/money.js";
 import { audit } from "../../lib/audit.js";
+import { myFundTransfers } from "../../lib/wallet-funds.js";
 
 export default async (req: Request) => {
   const user = await requireUser();
@@ -46,8 +47,10 @@ export default async (req: Request) => {
     const lockedMinor = Number(pending.find((p) => p.currency === c)?.amountMinor ?? 0);
     return { currency: c, availableMinor, lockedMinor, totalMinor: availableMinor + lockedMinor };
   });
+  const fundsReceived = await myFundTransfers(user.id);
   return json({
     accounts,
+    fundsReceived,
     user: { id: user.id, email: user.email, isAdmin: user.isAdmin },
     profile: { fullName: profile?.fullName ?? null, phone: profile?.phone ?? null, country: profile?.country ?? null, createdAt: profile?.createdAt },
     balance: { currency, availableMinor: main },

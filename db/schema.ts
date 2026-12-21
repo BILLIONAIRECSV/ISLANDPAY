@@ -206,3 +206,34 @@ export const customerEmails = pgTable("customer_emails", {
   index("customer_emails_user_idx").on(t.userId, t.createdAt),
   index("customer_emails_created_idx").on(t.createdAt),
 ]);
+
+// Admin → Send Funds: IP Coins an administrator adds to a customer's balance for a saved crypto wallet.
+// Each row is credited once (ledger entry kind "admin_credit") and the customer is emailed.
+export const walletFundTransfers = pgTable("wallet_fund_transfers", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  idempotencyKey: text("idempotency_key").notNull(),
+  userId: text("user_id").notNull(),
+  recipient: text("recipient").notNull(),
+  customerName: text("customer_name"),
+  currency: text("currency").notNull(),
+  amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+  walletId: uuid("wallet_id"),
+  walletAsset: text("wallet_asset").notNull(),
+  walletNetwork: text("wallet_network").notNull(),
+  walletAddress: text("wallet_address").notNull(),
+  walletMemo: text("wallet_memo"),
+  note: text("note"),
+  status: text("status").notNull().default("credited"), // credited
+  emailStatus: text("email_status").notNull().default("pending"), // pending | sent | failed | skipped
+  emailError: text("email_error"),
+  emailProviderId: text("email_provider_id"),
+  sentById: text("sent_by_id").notNull(),
+  sentByEmail: text("sent_by_email").notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  emailedAt: ts("emailed_at"),
+}, (t) => [
+  uniqueIndex("wallet_fund_transfers_idempotency_uq").on(t.idempotencyKey),
+  index("wallet_fund_transfers_user_idx").on(t.userId, t.createdAt),
+  index("wallet_fund_transfers_created_idx").on(t.createdAt),
+  check("wallet_fund_transfers_amount_ck", sql`${t.amountMinor} > 0`),
+]);
