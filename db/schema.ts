@@ -244,3 +244,28 @@ export const walletFundTransfers = pgTable("wallet_fund_transfers", {
   index("wallet_fund_transfers_created_idx").on(t.createdAt),
   check("wallet_fund_transfers_amount_ck", sql`${t.amountMinor} > 0`),
 ]);
+
+// Admin → Deducts: IP Coins an administrator removes from chosen customers' balances, each with an exact
+// amount. Every row is one customer in one batch; the whole batch is written in one transaction together
+// with a ledger debit (kind "admin_deduction") per customer, so balances keep reconciling.
+export const customerDeductions = pgTable("customer_deductions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  batchKey: text("batch_key").notNull(),
+  userId: text("user_id").notNull(),
+  recipient: text("recipient").notNull(),
+  customerName: text("customer_name"),
+  currency: text("currency").notNull(),
+  amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+  balanceBeforeMinor: bigint("balance_before_minor", { mode: "number" }).notNull(),
+  balanceAfterMinor: bigint("balance_after_minor", { mode: "number" }).notNull(),
+  reason: text("reason").notNull(),
+  emailStatus: text("email_status").notNull().default("pending"), // pending | sent | failed | skipped | not_requested
+  deductedById: text("deducted_by_id").notNull(),
+  deductedByEmail: text("deducted_by_email").notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("customer_deductions_batch_user_uq").on(t.batchKey, t.userId),
+  index("customer_deductions_user_idx").on(t.userId, t.createdAt),
+  index("customer_deductions_created_idx").on(t.createdAt),
+  check("customer_deductions_amount_ck", sql`${t.amountMinor} > 0`),
+]);

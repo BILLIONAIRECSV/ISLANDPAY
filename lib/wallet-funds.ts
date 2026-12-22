@@ -239,7 +239,7 @@ export async function markFundsDelivered(admin: AuthUser, id: string, input: Rec
 }
 
 /** Sends one email through Resend with an idempotency key and logs the attempt. Returns sent | failed | skipped. */
-async function sendTracked(to: string, tpl: { subject: string; html: string }, template: string, relatedId: string, key: string) {
+export async function sendTracked(to: string, tpl: { subject: string; html: string }, template: string, relatedId: string, key: string) {
   let status = "skipped", providerId: string | null = null, err: string | null = null;
   try {
     if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) {

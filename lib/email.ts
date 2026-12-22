@@ -138,6 +138,22 @@ export const templates = {
       "If these funds have not arrived in your wallet, reply to this email straight away.",
     ),
   }),
+  fundsDeducted: (p: { name?: string | null; amountMinor: number; currency: string; reason: string; id: string; date: Date | string; balanceMinor: number }) => ({
+    subject: `IP Coins deducted from your account: ${formatMoney(p.amountMinor, p.currency)} · Island Pay`,
+    html: layout(
+      "IP Coins deducted from your account",
+      `${p.name ? "Dear " + esc(p.name) + ", " : ""}<b>${esc(formatMoney(p.amountMinor, p.currency))}</b> in IP Coins has been deducted from your Island Pay account balance by Island Pay.`,
+      [
+        ["IP Coins deducted", `${formatMoney(p.amountMinor, p.currency)} IP Coins`],
+        ["Reason", p.reason],
+        ["Account balance now", `${formatMoney(p.balanceMinor, p.currency)} IP Coins`],
+        ["Reference", p.id],
+        ["Date (UTC)", when(p.date)],
+      ],
+      { label: "View my account", href: `${site()}/#home` },
+      "If you do not recognise this deduction, reply to this email straight away.",
+    ),
+  }),
   adminSuspicious: (p: { reason: string; details: Row[] }) => ({
     subject: "[Island Pay] Suspicious transaction alert",
     html: layout("Suspicious transaction alert", esc(p.reason), p.details, { label: "Review now", href: `${site()}/#admin` }, "No funds were credited automatically for mismatched or unverified events."),
