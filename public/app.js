@@ -52,6 +52,7 @@ const accHtml=()=>{const me=S.me,main=me.balance.currency;const acc=(me.accounts
  const nz=acc.filter(a=>a.totalMinor);const list=nz.length?nz.sort((a,b)=>(a.currency===main?-1:b.currency===main?1:0)):acc.filter(a=>a.currency===main);
  return list.map((a,i)=>`<div class="${i?'acc2':''}"><div class="n">${fmt(a.totalMinor,a.currency)}</div><span class="mut">${esc(a.currency)} IP Coins</span>${a.lockedMinor>0?`<div class="row" style="border:0;padding:8px 0 0"><span class="mut">Available to use</span><b>${fmt(a.availableMinor,a.currency)}</b></div><div class="row" style="border:0;padding:4px 0 0"><span class="mut">🔒 Locked · pending approval</span><b>${fmt(a.lockedMinor,a.currency)}</b></div><div class="pendbox"><span>🔒 <b>${fmt(a.lockedMinor,a.currency)}</b> IP Coins added to your balance <span class="pill pending">locked</span></span><span class="mut">From bank transfer${(me.pendingApproval.find(p=>p.currency===a.currency)?.count||0)>1?'s':''} you marked as paid (after the 8.88% fee). They unlock as soon as Island Pay confirms the money arrived.</span></div>`:''}</div>`).join('');};
 // IP Coins an Island Pay administrator sent to the customer for their saved crypto wallet.
+const deductsHtml=n=>{const f=(S.me?.deductions||[]).slice(0,n);if(!f.length)return'';return`<h2>Deductions</h2><div class="card">${f.map(t=>`<div class="row"><div><b>IP Coins deducted by Island Pay</b><div class="mut">${dt(t.createdAt)}</div><div class="mut" style="font-size:12px">${esc(t.reason)}</div></div><div style="text-align:right"><b class="bad">−${fmt(t.amountMinor,t.currency)}</b><div class="mut" style="font-size:12px">Balance after ${fmt(t.balanceAfterMinor,t.currency)}</div></div></div>`).join('')}</div>`};
 const fundsHtml=n=>{const f=(S.me?.fundsReceived||[]).slice(0,n);if(!f.length)return'';return`<h2>Funds received</h2><div class="card">${f.map(t=>`<div class="row"><div><b>IP Coins added by Island Pay</b><div class="mut">${dt(t.createdAt)} · ${esc(t.asset)} · ${esc(t.networkName)}</div><div class="mut" style="font-size:12px;word-break:break-all">Wallet ${esc(t.address)}</div>${t.note?`<div class="mut" style="font-size:12px">${esc(t.note)}</div>`:''}</div><div style="text-align:right"><b class="${t.status==='delivered'?'':'ok'}">${t.status==='delivered'?'':'+'}${fmt(t.amountMinor,t.currency)}</b><div class="mut" style="font-size:12px">${t.status==='delivered'?pill('delivered')+`<div style="margin-top:3px">Sent to your wallet ${dt(t.deliveredAt)}<br>IP Coins deducted from balance</div>`:pill('credited')}</div></div></div>`).join('')}</div>`};
 const needLogin=msg=>`<div class="bal"><b>${msg}</b><p class="mut">Log in or create a free Island Pay account to continue.</p><button class="btn" onclick="A.go('account')">Log in or sign up</button></div>`;
 
@@ -95,7 +96,7 @@ buy:()=>{if(!S.user)return hdr()+needLogin('Buy Island Pay credits');if(S.method
   <div id="rv">${reviewHtml()}</div><div class="note">${c&&!c.provider.ready?'Crypto checkout is temporarily unavailable. No payment will be taken until it is back online.':'Pay with cryptocurrency (BTC, ETH, USDT and more) via NOWPayments.'}</div>
   <div class="card"><b>Prefer to pay from your bank account?</b><p class="mut" style="margin:6px 0 0">Transfer Aruban florin (AWG) from Aruba Bank, CMB or RBC Royal Bank using your own banking app.</p><button class="btn ghost" id="localbank" onclick="A.payMethod('bank')">🏦 Pay with Local Bank</button></div>
   <div class="note green">✓ Visa and Mastercard payments are available.</div>`},
-activity:()=>hdr()+(S.user?fundsHtml(100):'')+(S.user?`<div class="bal"><div class="row" style="border:0;padding:0 0 4px"><b>All activity</b>${S.deps?.length?'<button class="clrall" onclick="A.clearAllAct()">Clear all</button>':''}</div>${S.deps==null?'<p class="mut"><span class="spin dk"></span>Loading…</p>':S.deps.length?S.deps.map(depRow).join(''):'<p class="mut">No activity yet.</p>'}</div>`:needLogin('Your activity')),
+activity:()=>hdr()+(S.user?fundsHtml(100)+deductsHtml(100):'')+(S.user?`<div class="bal"><div class="row" style="border:0;padding:0 0 4px"><b>All activity</b>${S.deps?.length?'<button class="clrall" onclick="A.clearAllAct()">Clear all</button>':''}</div>${S.deps==null?'<p class="mut"><span class="spin dk"></span>Loading…</p>':S.deps.length?S.deps.map(depRow).join(''):'<p class="mut">No activity yet.</p>'}</div>`:needLogin('Your activity')),
 receipt:p=>{if(!S.user)return hdr()+needLogin('Receipt');const r=S.receipt;if(!r||r.deposit.id!==p[0])return hdr()+`<div class="bal"><span class="spin dk"></span>Loading receipt…</div>`;const d=r.deposit;if(d.bankTransfer)return hdr()+bankReceipt(d);
   const head=d.status==='succeeded'?`<div class="okbox" style="font-size:15px">✓ Payment confirmed — ${fmt(d.customerCreditMinor,d.currency)} credits added to your balance.</div>`
    :['created','pending'].includes(d.status)?`<div class="note green" style="margin:10px 0"><span class="spin dk"></span>Waiting for the payment provider to confirm your payment. Credits are added only after confirmation — this page updates automatically.</div>`
@@ -118,7 +119,7 @@ account:()=>{if(S.recovery)return hdr()+`<div class="bal"><b>Set a new password<
   <div class="card" style="margin-top:12px"><b>◈ My Crypto Wallets</b><p class="mut">Save and manage your public receiving addresses for USDT, BTC, ETH and more.</p><button class="btn ghost" onclick="A.go('wallets')">Manage my crypto wallets</button></div>
    <div class="pad"><button class="btn bad" onclick="A.logout()">Log out</button></div>`},
 admin:()=>{if(!S.user)return hdr()+needLogin('Administrator');if(!S.me)return hdr()+'<div class="bal"><span class="spin dk"></span>Loading…</div>';if(!isAdmin())return hdr()+'<div class="bal"><b>Administrator access required</b><p class="mut">This area is restricted to authorized Island Pay administrators.</p></div>';
-  const T=[['summary','Revenue'],['withdrawals','Withdrawals'],['destinations','Payout destinations'],['deposits','Deposits'],['ledger','Ledger'],['audit','Audit log'],['emails','Emails'],['wallets','Customer Crypto Wallets'],['custemails','Customer Email Notifications'],['funds','Send Funds to Wallets']];
+  const T=[['summary','Revenue'],['withdrawals','Withdrawals'],['destinations','Payout destinations'],['deposits','Deposits'],['ledger','Ledger'],['audit','Audit log'],['emails','Emails'],['wallets','Customer Crypto Wallets'],['custemails','Customer Email Notifications'],['funds','Send Funds to Wallets'],['deducts','Deducts']];
   return hdr()+`<div class="bal"><b>Island Pay administration</b><p class="mut">All figures come from the live ledger database.</p></div><div class="tabs">${T.map(t=>`<button class="${S.admTab===t[0]?'on':''}" onclick="A.admTab('${t[0]}')">${t[1]}</button>`).join('')}</div>${ADM[S.admTab]()}`}
 };
 function reviewHtml(){const q=S.quote;if(S.quoteErr)return`<div class="card"><div class="err" style="margin:0">${esc(S.quoteErr)}</div></div>`;if(!q)return'';
@@ -211,8 +212,8 @@ account:async()=>{if(S.user)await loadMe()},
 receipt:async p=>{if(!S.user||!p[0])return;S.receipt=await api('/api/deposits/'+encodeURIComponent(p[0]));pollReceipt(p[0])},
 admin:async()=>{if(!S.me)await loadMe();if(isAdmin())await loadAdm()},
 };
-async function loadAdm(){const t=S.admTab;const need={summary:['summary'],withdrawals:['summary','destinations','withdrawals'],destinations:['destinations','funds'],deposits:['deposits'],ledger:['ledger'],audit:['audit'],emails:['emails'],wallets:['wallets'],custemails:['customer-emails'],funds:['funds']}[t];
-  await Promise.all(need.map(async k=>{const d=await api('/api/admin/'+k);S.adm[k]=(k==='summary'||k==='customer-emails'||k==='funds')?d:(d[k]||d.entries||d.wallets)}))}
+async function loadAdm(){const t=S.admTab;const need={summary:['summary'],withdrawals:['summary','destinations','withdrawals'],destinations:['destinations','funds'],deposits:['deposits'],ledger:['ledger'],audit:['audit'],emails:['emails'],wallets:['wallets'],custemails:['customer-emails'],funds:['funds'],deducts:['deductions']}[t];
+  await Promise.all(need.map(async k=>{const d=await api('/api/admin/'+k);S.adm[k]=(k==='summary'||k==='customer-emails'||k==='funds'||k==='deductions')?d:(d[k]||d.entries||d.wallets)}))}
 let pollN=0,pollId=null;
 async function pollReceipt(id){if(pollId===id)return;pollId=id;pollN=0;
   const tick=async()=>{if(cur().v!=='receipt'||cur().p[0]!==id){pollId=null;return}const d=S.receipt?.deposit;if(!d||!['created','pending'].includes(d.status)||pollN++>(d.bankTransfer?240:20)){pollId=null;return}
@@ -423,6 +424,68 @@ Object.assign(A,{
  async fdResend(id){if(!confirm('Send the “funds added” email to this customer again? No funds are credited again.'))return;
   try{const r=await api('/api/admin/funds/'+encodeURIComponent(id)+'/resend-email',{method:'POST',body:{}});toast(r.transfer.emailStatus==='sent'?'Email sent':'Email '+r.transfer.emailStatus,r.transfer.emailStatus==='sent'?'ok':'bad')}catch(e){toast(e.message,'bad')}
   await loadAdm().catch(()=>{});render()},
+});
+
+// ---------- admin: deducts ----------
+// Removes an exact number of IP Coins from each chosen customer. All-or-nothing on the server: if any
+// chosen customer holds less than their amount, nothing is deducted. One-time request key per batch.
+const ddState=()=>S.dd||(S.dd={sel:{},q:'',reason:'',notify:true,all:'',review:false,key:null,sending:false,err:'',ok:'',hq:''});
+const ddData=()=>S.adm.deductions;
+const ddPicked=()=>{const d=ddData(),s=ddState();if(!d)return[];return d.customers.filter(c=>c.userId in s.sel).map(c=>({c,raw:s.sel[c.userId],amt:parseMinor(s.sel[c.userId])}))};
+const ddTotalTxt=()=>{const d=ddData(),p=ddPicked();return`${p.length} customer${p.length===1?'':'s'} selected · total ${fmt(p.reduce((a,x)=>a+(x.amt||0),0),d.currency)} IP Coins`};
+ADM.deducts=()=>{const d=ddData();if(!d)return loading;const s=ddState(),cur$=d.currency,p=ddPicked();
+  const top=`<div class="card" style="border:2px solid #c0392b"><b>⊖ Deducts</b><p class="mut">Remove an exact amount of IP Coins from the balance of each customer you choose. Each deduction is written to the ledger and the audit log. A balance never goes below zero, and if any chosen customer holds less than their amount, <b>nothing</b> is deducted from anyone.</p></div>
+  <div class="grid">${tile('Customers',d.customers.length)+tile('Customers holding IP Coins',d.customers.filter(c=>c.availableMinor>0).length)+tile('Deductions made',d.totals.count)+tile('Total IP Coins deducted',ipc(d.totals.amountMinor))}</div>
+  ${d.deliveryConfigured?'':'<div class="note">Email delivery is not configured on the server. Deductions still go through, but customer emails are recorded as skipped.</div>'}`;
+  let main;
+  if(s.review&&p.length&&p.every(x=>x.amt)){const tot=p.reduce((a,x)=>a+x.amt,0);
+    main=`<div class="card"><b>Confirm before deducting</b><p class="mut">Check every customer and amount. The IP Coins are removed from their balances immediately.</p></div>`+
+    tbl(['Customer','Current balance','Deduct','Balance after'],p.map(x=>`<tr><td><b>${esc(x.c.email)}</b>${x.c.name?`<div class="mut">${esc(x.c.name)}</div>`:''}</td><td>${fmt(x.c.availableMinor,cur$)}</td><td><b class="bad">−${fmt(x.amt,cur$)}</b></td><td><b>${fmt(x.c.availableMinor-x.amt,cur$)}</b></td></tr>`))+
+    `<div class="card"><div class="row"><span>Customers</span><b>${p.length}</b></div><div class="row"><span>Total to deduct</span><b class="bad" style="font-size:18px">−${fmt(tot,cur$)} IP Coins</b></div><div class="row"><span>Reason</span><span>${esc(s.reason)}</span></div><div class="row"><span>Email customers</span>${pill(s.notify?'yes':'no')}</div>
+    <div class="err">${esc(s.err)}</div>
+    <button class="btn bad" style="color:#fff" onclick="A.ddSend()" ${s.sending?'disabled':''}>${s.sending?'<span class="spin"></span>Deducting…':'Confirm &amp; deduct'}</button>
+    <button class="btn ghost" onclick="A.ddBack()" ${s.sending?'disabled':''}>Back to edit</button></div>`}
+  else{const q=s.q.toLowerCase(),list=d.customers.filter(x=>!q||[x.name,x.email].some(v=>String(v||'').toLowerCase().includes(q)));
+    main=`<div class="card"><b>1 · Choose customers and the exact amount for each</b><p class="mut">Tick a customer, then type how many IP Coins to deduct from them. Each customer can have a different amount.</p>
+    <div class="two"><div><label>Search customers</label><input id="ddq" placeholder="Name or email" value="${esc(s.q)}" oninput="A.ddQ(this.value)"></div>
+    <div><label>Same amount for all selected (optional)</label><div style="display:flex;gap:6px"><input id="ddall" inputmode="decimal" placeholder="0.00" value="${esc(s.all)}" oninput="A.ddSet('all',this.value)"><button class="btn sm ghost" style="width:auto" onclick="A.ddApplyAll()">Apply</button></div></div></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"><button class="btn sm ghost" style="width:auto" onclick="A.ddSelShown(true)">Select all shown (${list.length})</button><button class="btn sm ghost" style="width:auto" onclick="A.ddSelShown(false)">Clear selection</button></div></div>`+
+    tbl(['','Customer','Current balance','Amount to deduct'],list.map(x=>{const on=x.userId in s.sel,a=on?parseMinor(s.sel[x.userId]):null;
+      return`<tr><td><input type="checkbox" aria-label="Select ${esc(x.email)}" ${on?'checked':''} onchange="A.ddToggle('${esc(x.userId)}',this.checked)"></td><td><b>${esc(x.email)}</b>${x.name?`<div class="mut">${esc(x.name)}</div>`:''}</td><td>${fmt(x.availableMinor,cur$)}</td><td>${on?`<input data-dd="${esc(x.userId)}" inputmode="decimal" placeholder="0.00" style="max-width:140px;margin:0" value="${esc(s.sel[x.userId])}" oninput="A.ddAmt('${esc(x.userId)}',this.value)">${a&&a>x.availableMinor?'<div class="bad" style="font-size:11px">More than their balance</div>':''}`:'<span class="mut">—</span>'}</td></tr>`}))+
+    `<div class="card"><b>2 · Reason and review</b><div class="mut" id="ddtot" style="margin:4px 0 8px;font-weight:600">${ddTotalTxt()}</div>
+    <label for="ddreason">Reason (required — recorded in the ledger and shown to the customer)</label><textarea id="ddreason" rows="2" maxlength="500" oninput="A.ddSet('reason',this.value)">${esc(s.reason)}</textarea>
+    <label class="chk"><input type="checkbox" ${s.notify?'checked':''} onchange="A.ddSet('notify',this.checked)"> Email each customer that IP Coins were deducted</label>
+    <div class="okbox">${esc(s.ok)}</div><div class="err">${esc(s.err)}</div>
+    <button class="btn bad" style="color:#fff" onclick="A.ddReview()">Review deduction</button></div>`}
+  const hq=s.hq.toLowerCase(),hist=d.history.filter(h=>!hq||String(h.recipient).includes(hq));
+  return top+main+`<div class="card" style="margin-bottom:0"><b>Deductions history</b> <button class="btn sm ghost" onclick="A.ddReload()">Refresh</button></div>`+
+   tbl(['Date','Customer','Deducted','Balance before → after','Reason','Email','By'],hist.map(h=>`<tr><td>${dt(h.createdAt)}</td><td>${esc(h.recipient)}</td><td><b class="bad">−${fmt(h.amountMinor,h.currency)}</b></td><td>${fmt(h.balanceBeforeMinor,h.currency)} → ${fmt(h.balanceAfterMinor,h.currency)}</td><td>${esc(h.reason)}</td><td>${pill(h.emailStatus)}</td><td class="mut">${esc(h.deductedByEmail)}</td></tr>`))};
+Object.assign(A,{
+ ddSet(k,v){ddState()[k]=v},
+ ddQ(v){ddState().q=v;render();const i=$('ddq');if(i){i.focus();i.setSelectionRange(v.length,v.length)}},
+ ddToggle(id,on){const s=ddState();s.err='';s.ok='';if(on)s.sel[id]=s.sel[id]??(s.all||'');else delete s.sel[id];render();if(on){const i=document.querySelector(`[data-dd="${CSS.escape(id)}"]`);if(i&&!i.value)i.focus()}},
+ ddAmt(id,v){ddState().sel[id]=v;const t=$('ddtot');if(t)t.textContent=ddTotalTxt()},
+ ddSelShown(on){const s=ddState(),d=ddData(),q=s.q.toLowerCase();if(!on){s.sel={};return render()}
+  d.customers.filter(x=>!q||[x.name,x.email].some(v=>String(v||'').toLowerCase().includes(q))).forEach(x=>{if(!(x.userId in s.sel))s.sel[x.userId]=s.all||''});render()},
+ ddApplyAll(){const s=ddState();if(!parseMinor(s.all)){s.err='Enter the amount to apply (greater than zero, up to 2 decimals).';return render()}const ids=Object.keys(s.sel);if(!ids.length){s.err='Select customers first.';return render()}ids.forEach(id=>s.sel[id]=s.all);s.err='';render()},
+ ddReview(){const s=ddState(),p=ddPicked(),d=ddData();s.err='';s.ok='';
+  if(!p.length){s.err='Choose at least one customer.';return render()}
+  const bad=p.filter(x=>!x.amt);if(bad.length){s.err=`Enter an amount greater than zero (up to 2 decimals) for: ${bad.map(x=>x.c.email).join(', ')}.`;return render()}
+  const over=p.filter(x=>x.amt>x.c.availableMinor);if(over.length){s.err=`More than the customer's balance: ${over.map(x=>`${x.c.email} holds ${fmt(x.c.availableMinor,d.currency)}`).join('; ')}.`;return render()}
+  if(!s.reason.trim()){s.err='Enter a reason for the deduction.';return render()}
+  if(p.length>d.maxCustomers){s.err=`Choose at most ${d.maxCustomers} customers at a time.`;return render()}
+  s.review=true;s.key=uuid();render();window.scrollTo(0,0)},
+ ddBack(){const s=ddState();s.review=false;s.err='';s.key=null;render()},
+ async ddReload(){try{await loadAdm()}catch(e){toast(e.message,'bad')}render()},
+ async ddSend(){const s=ddState(),p=ddPicked(),d=ddData();if(!p.length||s.sending)return;const tot=p.reduce((a,x)=>a+x.amt,0);
+  if(!confirm(`Deduct a total of ${fmt(tot,d.currency)} IP Coins from ${p.length} customer${p.length===1?'':'s'}?\n\n${p.slice(0,10).map(x=>`${x.c.email}: −${fmt(x.amt,d.currency)}`).join('\n')}${p.length>10?`\n…and ${p.length-10} more`:''}\n\nThis is recorded in the ledger and cannot be undone here.`))return;
+  s.sending=true;s.err='';render();
+  try{const r=await api('/api/admin/deductions',{method:'POST',body:{items:p.map(x=>({userId:x.c.userId,amount:(x.amt/100).toFixed(2)})),reason:s.reason.trim(),notify:s.notify,idempotencyKey:s.key,confirm:true}});
+   Object.assign(s,{sending:false,review:false,key:null,sel:{},reason:'',all:''});
+   s.ok=r.duplicate?'This deduction was already submitted. Nothing was deducted again.':`${fmt(r.totalMinor,d.currency)} IP Coins deducted from ${r.deductions.length} customer${r.deductions.length===1?'':'s'}.`;
+   toast(r.duplicate?'Already submitted — not deducted again':'IP Coins deducted','ok');await loadAdm().catch(()=>{});render()}
+  catch(e){s.sending=false;if(!e.status){s.err='Network problem: we could not confirm whether the deduction went through. Press the button again to retry safely — nothing is deducted twice.';return render()}
+   s.key=uuid();s.err=e.message;await loadAdm().catch(()=>{});render()}},
 });
 
 // ---------- boot ----------
